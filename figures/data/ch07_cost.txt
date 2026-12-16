@@ -1,0 +1,7 @@
+least-squares exponents over all 4 meshes (vs unknowns):
+  fill nnz(LU) ~ n^1.67
+  factorisation time ~ n^2.33
+  nnz(A) ~ n^1.04, nnz(A)/n = 13.9, 14.6, 15.2, 15.4
+  fill ratio nnz(LU)/nnz(A) = 12, 23, 44, 68
+  unknowns/edges = 0.679, 0.751, 0.814, 0.846
+  last pair: fill exponent 1.68, time exponent 2.54

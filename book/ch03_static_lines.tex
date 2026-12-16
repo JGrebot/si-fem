@@ -1,0 +1,1492 @@
+% Chapter 3: line parameters from a static problem (physics, worked by hand; no finite elements).
+% Numbers: book/scripts/ch03_numbers.py (printout in figures/data/ch03_numbers.txt); FEM values quoted here come
+% from checks/check_02_microstrip.py and book/scripts/ch03_*.py and are explained in Chapter 4.
+% Forward references to unwritten chapters are hard-coded ("Chapter 5" skin effect, "Chapter 6" port modes).
+\chapter{Line parameters from a static problem}
+\label{ch:static}
+
+A printed-circuit trace twenty centimetres long, carrying a \SI{16}{GHz} signal, is about nineteen wavelengths long.
+Along its length the voltage oscillates many times, and nothing about it is static. Yet its cross-section, a copper
+strip half a millimetre wide over a ground plane, is a hundred times smaller than a wavelength. \Cref{ch:tlines}
+showed that such a line is described completely by four numbers per unit length: the resistance $R$, the
+inductance $L$, the conductance $G$ and the capacitance $C$. This chapter answers the question that comes next:
+\emph{where do $L$, $C$ and $G$ come from, and how do we compute them from the shape of the cross-section and its
+materials?}
+
+The answer is surprisingly simple. Because the cross-section is so small, the field in it has no time to notice
+that it oscillates: at every instant it is the field of an electrostatic problem (for the electric part) and of a
+magnetostatic problem (for the magnetic part). The capacitance of a line is therefore the capacitance of a
+two-dimensional capacitor, and its inductance follows from the same calculation. \Cref{fig:qs-sections} shows the
+three cross-sections that we will work through, from the simplest to the one that matters most in practice.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.29\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=0.95]
+      \fill[dielectric] (-1.5,0) rectangle (1.5,1);
+      \fill[conductor] (-1.5,1) rectangle (1.5,1.12);
+      \fill[conductor] (-1.5,-0.12) rectangle (1.5,0);
+      \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (-1.5,1.4) -- node[above, font=\scriptsize] {$w$} (1.5,1.4);
+      \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (1.75,0) -- node[right, font=\scriptsize] {$d$} (1.75,1);
+      \node[font=\scriptsize] at (0,0.5) {$\varepsilon$};
+      \node[font=\scriptsize] at (0,-0.4) {plates at $0$ and $V$};
+    \end{tikzpicture}
+    \caption{Parallel plates.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.27\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=0.8]
+      \fill[conductor] (0,0) circle (1.42);
+      \fill[dielectric] (0,0) circle (1.3);
+      \fill[conductor] (0,0) circle (0.38);
+      \draw[-{Stealth[length=1.2mm]}] (0,0) -- (-60:0.38) node[pos=1.6, font=\scriptsize] {$a$};
+      \draw[-{Stealth[length=1.2mm]}] (0,0) -- (120:1.3) node[pos=0.65, left, font=\scriptsize] {$b$};
+      \node[font=\scriptsize] at (40:0.85) {$\varepsilon$};
+      \node[font=\scriptsize] at (0,-1.75) {inner at $V$, shield at $0$};
+    \end{tikzpicture}
+    \caption{Coaxial line.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.4\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=0.95]
+      \fill[substrate] (-2.2,0) rectangle (2.2,1);
+      \draw[line width=1.6pt, conductor] (-2.2,0) -- (2.2,0);
+      \fill[conductor] (-0.5,1) rectangle (0.5,1.1);
+      \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (-0.5,1.35) -- node[above, font=\scriptsize] {$w$} (0.5,1.35);
+      \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (-1.7,0) -- node[left, font=\scriptsize] {$h$} (-1.7,1);
+      \node[font=\scriptsize] at (1.2,0.5) {$\epsr$, $\tand$};
+      \node[font=\scriptsize] at (1.4,1.6) {air};
+      \node[font=\scriptsize] at (0,-0.35) {ground plane at $0$};
+    \end{tikzpicture}
+    \caption{Microstrip.}
+  \end{subfigure}
+  \caption{The three cross-sections of this chapter, all uniform along the direction $z$ of propagation (out of
+    the page). (a) Two wide parallel plates of width $w$ a distance $d$ apart: the field is uniform and everything
+    can be computed in a few lines. (b) The coaxial line, inner radius $a$, shield radius $b$: the field is radial,
+    still computable by hand. (c) The microstrip, a strip of width $w$ on a dielectric sheet (the substrate, of
+    thickness $h$ and relative permittivity $\epsr$) over a ground plane, with air above: the basic interconnect of a
+    circuit board, with no exact solution.}
+  \label{fig:qs-sections}
+\end{figure}
+
+The chapter is about physics, not numerics; every formula in it is either derived by hand or taken from a
+published closed form. We begin by explaining, slowly, why a small cross-section behaves like a static problem
+(\cref{sec:qs-quasitem}). We then compute $C$ and $L$ for parallel plates and for the coax by hand
+(\cref{sec:qs-plates,sec:qs-coax}), see what changes when the field lives in two dielectrics, as in the microstrip
+(\cref{sec:qs-microstrip}), add dielectric loss (\cref{sec:qs-loss}), and explain why the inductance can always be
+obtained from a capacitance computed without the dielectric (\cref{sec:qs-inductance}). The last section moves from
+one signal conductor to several and introduces coupled lines, even and odd modes and the differential impedance
+(\cref{sec:qs-coupled}). \Cref{ch:fem-static} then computes the same quantities for arbitrary cross-sections with
+finite elements and measures how accurate they are. The resistance $R$, which needs the current \emph{inside} the
+conductors, is the subject of Chapter~5.
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  z & direction of propagation; the cross-section is the $(x,y)$ plane\\
+  \omega,\ f & angular frequency and frequency, $\omega = 2\pi f$; time dependence $\ee^{\jj\omega t}$\\
+  \varepsilon_0,\ \mu_0,\ c_0,\ \eta_0 & permittivity, permeability, speed of light and wave impedance of vacuum
+    ($\eta_0 = \sqrt{\mu_0/\varepsilon_0}\approx\SI{377}{\ohm}$)\\
+  \epsr,\ \varepsilon & relative and absolute permittivity, $\varepsilon = \varepsilon_0\epsr$\\
+  k_0,\ k & wavenumber in vacuum $\omega/c_0$, and in the densest dielectric $k_0\sqrt{\epsr}$\\
+  d,\ \kappa & size of the cross-section, and the small parameter $\kappa = kd$\\
+  \phi,\ V & electric potential, and the voltage of a conductor (ground at \SI{0}{V})\\
+  Q,\ I,\ \Psi & charge, current and magnetic flux, all per unit length of line\\
+  C,\ L,\ G & capacitance, inductance, conductance per unit length (\si{F/m}, \si{H/m}, \si{S/m})\\
+  C_0 & capacitance per unit length of the same line with every dielectric replaced by vacuum\\
+  Z_0,\ v & characteristic impedance and phase velocity of a single line\\
+  \epseff & effective permittivity, $\epseff = C/C_0$\\
+  \tand,\ \varepsilon_c & loss tangent, and complex permittivity $\varepsilon_0\epsr(1-\jj\tand)$\\
+  \Mat C,\ \Mat L,\ \Mat G & matrices of $C$, $L$, $G$ for several conductors; entries $C_{ij}$, \dots\\
+  Z_e,\ Z_o,\ Z_{\mathrm{diff}} & even-mode, odd-mode and differential impedance of a coupled pair\\
+\end{notation}
+
+%======================================================================================================================
+\section{What we want to compute}
+\label{sec:qs-what}
+
+Before computing anything, we recall what the four line parameters mean physically, because each definition
+suggests how to compute it. A transmission line is two or more conductors running in parallel along $z$; one of
+them, the ground, serves as the return path and as the zero of potential. Consider one signal conductor and the
+ground, and a short piece of line of length $\Delta z$.
+
+The \emph{capacitance} per unit length $C$ says how much charge the signal conductor carries, per metre of line, when
+it is at voltage $V$ above ground: $Q = CV$, with $Q$ in coulombs per metre. The \emph{inductance} per unit length $L$
+says how much magnetic flux links the circuit formed by the signal conductor and its return, per metre of line,
+when a current $I$ flows out on the signal conductor and back on the ground: $\Psi = LI$. The \emph{conductance} per
+unit length $G$ says how much current leaks from the signal conductor to ground through an imperfect dielectric:
+a current $GV$ per metre. The \emph{resistance} $R$ accounts for the voltage drop along imperfect conductors.
+
+\Cref{ch:tlines} showed that these four numbers fix the voltage $V(z)$ and current $I(z)$ along the line through
+the telegrapher equations,
+\begin{equation}
+  -\frac{\dd V}{\dd z} = (R + \jj\omega L)\,I, \qquad -\frac{\dd I}{\dd z} = (G + \jj\omega C)\,V ,
+  \label{eq:qs-telegrapher}
+\end{equation}
+and that, when the losses are small, the two quantities a designer cares about most are the characteristic
+impedance and the phase velocity,
+\begin{equation}
+  Z_0 = \sqrt{\frac{L}{C}}, \qquad v = \frac{1}{\sqrt{LC}} .
+  \label{eq:qs-Z0v}
+\end{equation}
+The impedance $Z_0$ is the ratio of voltage to current of a wave travelling in one direction; a signal-integrity
+engineer wants it equal to the impedance of the driver and the receiver, usually \SI{50}{\ohm} for one line or
+\SI{100}{\ohm} for a differential pair, so that nothing is reflected. The velocity $v$ fixes the delay of the line,
+and its frequency dependence (if any) distorts pulses. Both depend only on $L$ and $C$.
+
+\begin{insummary}
+$C$ is charge per volt, $L$ is flux per ampere, $G$ is leakage current per volt, all per metre of line. From $L$ and
+$C$ alone we get the two numbers that matter most, $Z_0 = \sqrt{L/C}$ and $v = 1/\sqrt{LC}$. This chapter computes $L$,
+$C$ and $G$; $R$ comes in Chapter~5.
+\end{insummary}
+
+%======================================================================================================================
+\section{Why a small cross-section behaves like a static problem}
+\label{sec:qs-quasitem}
+
+\subsection{How small is small?}
+
+Let us put numbers on the opening example. Take a microstrip on an FR-4-like laminate, the standard
+glass-epoxy material of circuit boards, with substrate thickness $h = \SI{0.5}{mm}$ and relative permittivity
+$\epsr = 4.4$. In this dielectric, light travels at $c_0/\sqrt{4.4}$, about half its speed in vacuum, and the
+wavelength at frequency $f$ is $\lambda = c_0/(f\sqrt{\epsr})$. At \SI{1}{GHz} this gives $\lambda = \SI{143}{mm}$;
+at \SI{10}{GHz}, $\lambda = \SI{14.3}{mm}$; at \SI{20}{GHz}, $\lambda = \SI{7.1}{mm}$. The cross-section, a few
+tenths of a millimetre, is between twenty and three hundred times smaller.
+
+Another way to say the same thing is in time. Light in the substrate crosses the thickness $h$ in
+$h\sqrt{\epsr}/c_0 = \SI{3.5}{ps}$. The period of a \SI{10}{GHz} signal is \SI{100}{ps}. Whatever happens in the
+cross-section, the field has time to rearrange itself thirty times per period. It is therefore plausible that at
+each instant the field in the cross-section is the one it would have if the voltages and currents were frozen at
+their instantaneous values: a static field. \Cref{fig:qs-scales} illustrates the two scales.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm]
+    % a long line with a sinusoidal voltage along it, and a magnified cross-section
+    \draw[thick, conductor] (0,0) -- (11,0);
+    \draw[thick, conductor] (0,0.5) -- (11,0.5);
+    \draw[sblue, thick, domain=0:11, samples=150] plot (\x, {1.25 + 0.45*sin(360*\x/4.4)});
+    \node[sblue, font=\scriptsize, anchor=west] at (11.05,1.25) {$V(z)$ at one instant};
+    \draw[{Stealth[length=1.4mm]}-{Stealth[length=1.4mm]}] (1.1,2.0) -- node[above, font=\scriptsize] {wavelength $\lambda$: \SI{14}{mm} at \SI{10}{GHz}} (5.5,2.0);
+    \draw[->, thin] (0,-0.35) -- (1,-0.35) node[right, font=\scriptsize] {$z$};
+    % magnified cross-section
+    \draw[sgray, thin] (7.6,0.0) rectangle (7.7,0.5);
+    \draw[sgray, thin, densely dashed] (7.6,0) -- (8.3,-2.9) (7.7,0.5) -- (10.9,-0.6);
+    \begin{scope}[shift={(9.6,-1.9)}]
+      \fill[substrate] (-1.3,-1) rectangle (1.3,0);
+      \draw[line width=1.4pt, conductor] (-1.3,-1) -- (1.3,-1);
+      \fill[conductor] (-0.45,0) rectangle (0.45,0.07);
+      \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-1.0,-1) -- node[left, font=\scriptsize] {$h$} (-1.0,0);
+      \node[font=\scriptsize, align=center] at (0,0.75) {cross-section,\\ $h = \SI{0.5}{mm}$};
+    \end{scope}
+    \node[font=\scriptsize, align=left, anchor=west] at (0,-1.6) {crossing time of $h$: \SI{3.5}{ps}\\ period at \SI{10}{GHz}: \SI{100}{ps}\\ ratio $h/\lambda\approx 1/30$};
+  \end{tikzpicture}
+  \caption{The two length scales of a transmission line. Along $z$ the voltage varies on the scale of a wavelength
+    (top); across the line the field varies on the scale of the cross-section, here thirty times smaller at
+    \SI{10}{GHz} for an FR-4 microstrip (magnified inset). In the time a wave takes to cross the cross-section, the
+    signal has barely changed.}
+  \label{fig:qs-scales}
+\end{figure}
+
+Plausible is not proved, and the argument also has to tell us how good the static approximation is. The rest of
+this section makes it precise. We write Maxwell's equations for a wave travelling along a uniform line, measure the
+size of every term, and see which ones disappear when the cross-section is small.
+
+\subsection{Maxwell's equations for a wave on a uniform line}
+
+Consider a line that is uniform along $z$: conductors, which we take as perfect for now, embedded in non-magnetic
+dielectrics whose permittivity $\varepsilon(x,y)$ may vary across the cross-section but not along $z$. We look for a
+wave with time dependence $\ee^{\jj\omega t}$ that travels towards $+z$ as $\ee^{-\gamma z}$, where
+$\gamma = \alpha + \jj\beta$ is the propagation constant of \cref{ch:tlines}. Every field component then has the form
+\[
+  \Ev(x,y,z,t) = \Ev(x,y)\,\ee^{\jj\omega t - \gamma z},
+\]
+so a derivative in time is a multiplication by $\jj\omega$ and a derivative in $z$ is a multiplication by $-\gamma$.
+
+In the dielectric there is no free charge and no conduction current (we add losses in \cref{sec:qs-loss}). The two
+curl equations and Gauss's law read
+\begin{equation}
+  \curl\Ev = -\jj\omega\mu_0\Hv, \qquad \curl\Hv = \jj\omega\varepsilon\Ev, \qquad \divg(\varepsilon\Ev) = 0 .
+  \label{eq:qs-maxwell}
+\end{equation}
+We now split each field into a transverse part, lying in the cross-section, and a longitudinal part along $z$:
+$\Ev = \Ev_t + E_z\zh$ and $\Hv = \Hv_t + H_z\zh$. The gradient splits in the same way, $\nabla = \gradt + \zh\,
+\partial_z = \gradt - \gamma\zh$, where $\gradt = (\partial_x, \partial_y)$ acts in the cross-section only.
+
+Let us compute $\curl\Ev$ term by term. Distributing $\nabla = \gradt - \gamma\zh$ over $\Ev_t + E_z\zh$ gives four
+terms:
+\[
+  \curl\Ev = \gradt\times\Ev_t \;+\; \gradt\times(E_z\zh) \;-\; \gamma\,\zh\times\Ev_t \;-\; \gamma\,\zh\times(E_z\zh) .
+\]
+The last term vanishes because $\zh\times\zh = 0$. The first term is the curl of a field lying in the plane, which
+points along $z$: $\gradt\times\Ev_t = (\partial_x E_y - \partial_y E_x)\,\zh$. The second term, by the product rule
+with the constant vector $\zh$, is $\gradt E_z\times\zh$, which lies in the plane. So is the third term. Sorting the
+terms of Faraday's law $\curl\Ev = -\jj\omega\mu_0\Hv$ into a $z$ part and a transverse part gives two equations:
+\begin{align}
+  \partial_x E_y - \partial_y E_x &= -\jj\omega\mu_0 H_z, \label{eq:qs-fz}\\
+  \gradt E_z\times\zh - \gamma\,\zh\times\Ev_t &= -\jj\omega\mu_0\Hv_t . \label{eq:qs-ft}
+\end{align}
+Ampère's law $\curl\Hv = \jj\omega\varepsilon\Ev$ splits in exactly the same way, with $\Ev$ and $\Hv$ exchanged and
+$-\jj\omega\mu_0$ replaced by $\jj\omega\varepsilon$:
+\begin{align}
+  \partial_x H_y - \partial_y H_x &= \jj\omega\varepsilon E_z, \label{eq:qs-az}\\
+  \gradt H_z\times\zh - \gamma\,\zh\times\Hv_t &= \jj\omega\varepsilon\Ev_t . \label{eq:qs-at}
+\end{align}
+Finally Gauss's law: $\divg(\varepsilon\Ev) = \gradt\cdot(\varepsilon\Ev_t) + \partial_z(\varepsilon E_z)$, and since
+$\varepsilon$ does not depend on $z$,
+\begin{equation}
+  \gradt\cdot(\varepsilon\Ev_t) = \gamma\,\varepsilon E_z . \label{eq:qs-gz}
+\end{equation}
+These five equations are exact. Nothing has been approximated yet.
+
+\subsection{What would make the field static}
+
+Look at \cref{eq:qs-fz,eq:qs-gz} and imagine for a moment that the longitudinal components $E_z$ and $H_z$ were zero.
+\Cref{eq:qs-fz} would say that the transverse electric field has no curl, $\partial_x E_y - \partial_y E_x = 0$. A
+curl-free field in the plane is the gradient of a potential: $\Ev_t = -\gradt\phi$. \Cref{eq:qs-gz} would then say
+\begin{equation}
+  \gradt\cdot(\varepsilon\,\gradt\phi) = 0 ,
+  \label{eq:qs-laplace}
+\end{equation}
+which is exactly the equation of two-dimensional electrostatics in a medium of permittivity $\varepsilon(x,y)$. On
+each perfect conductor the tangential electric field vanishes, so $\phi$ is constant along the conductor's surface:
+the conductor is an equipotential. Those are the conditions of an electrostatic capacitor problem.
+
+The whole question is therefore: \emph{how large are $E_z$ and $H_z$?} If they are small, the transverse field is
+nearly static; if they are not, it is not.
+
+\subsection{Measuring the size of each term}
+
+To compare terms we need to measure them in the same units. Let $d$ be the size of the cross-section (for the
+microstrip, the larger of the substrate thickness and the strip width) and $V$ a typical voltage between the
+conductors. Two simple choices make all the terms comparable.
+
+First, we measure lengths in the cross-section in units of $d$: a derivative $\partial_x$ applied to a field that
+changes over the cross-section is of size $1/d$ times that field. Second, we measure the magnetic field in the
+units of the electric field by multiplying it by the vacuum wave impedance: $\tilde{\Hv} = \eta_0\Hv$, which is in
+volts per metre. In a plane wave in vacuum $\abs{\tilde\Hv} = \abs{\Ev}$, so this is the natural unit.
+
+With these units, the coefficients of \cref{eq:qs-fz,eq:qs-ft,eq:qs-az,eq:qs-at,eq:qs-gz} become simple. We use
+$\omega\mu_0 = k_0\eta_0$ and $\omega\varepsilon = k_0\epsr/\eta_0$, with $k_0 = \omega/c_0$, and write the
+propagation constant of a lossless wave as $\gamma = \jj\beta = \jj k_0 n$, where $n = \beta/k_0$ is the ratio of the
+speed of light to the speed of the wave. For a line, $n$ lies between $1$ (the wave travels as fast as in air) and
+$\sqrt{\epsr}$ (as slow as in the substrate); it is a number of order one. Multiplying every equation by $d$, we get
+\begin{align}
+  d\,(\partial_x E_y - \partial_y E_x) &= -\jj\,(k_0d)\;\tilde H_z, \label{eq:qs-s1}\\
+  d\,\gradt E_z\times\zh &= \jj\,(k_0d)\,\bigl(n\,\zh\times\Ev_t - \tilde\Hv_t\bigr), \label{eq:qs-s2}\\
+  d\,(\partial_x \tilde H_y - \partial_y \tilde H_x) &= \jj\,(k_0d)\;\epsr E_z, \label{eq:qs-s3}\\
+  d\,\gradt \tilde H_z\times\zh &= \jj\,(k_0d)\,\bigl(n\,\zh\times\tilde\Hv_t + \epsr\Ev_t\bigr), \label{eq:qs-s4}\\
+  d\,\gradt\cdot(\epsr\Ev_t) &= \jj\,(k_0d)\;n\,\epsr E_z . \label{eq:qs-s5}
+\end{align}
+Each left-hand side contains $d$ times a derivative across the cross-section: it is of the same size as the field it
+acts on. Each right-hand side carries the factor $k_0 d$, which came from a time derivative or a $z$ derivative.
+This factor is the size of the cross-section measured in wavelengths (times $2\pi$). The other coefficients, $n$
+and $\epsr$, are of order one. To be safe we measure the smallness with the wavenumber of the densest dielectric,
+$k = k_0\sqrt{\epsr}$, and define the \emph{small parameter} of the chapter:
+\begin{equation}
+  \boxed{\;\kappa = k\,d = \frac{2\pi d}{\lambda}\;}
+  \label{eq:qs-kappa}
+\end{equation}
+where $\lambda$ is the wavelength in the densest dielectric. For the FR-4 microstrip with $d = h = \SI{0.5}{mm}$,
+$\kappa = 0.022$ at \SI{1}{GHz}, $0.22$ at \SI{10}{GHz} and $0.44$ at \SI{20}{GHz}.
+
+\subsection{The limit of a small cross-section}
+
+Now let $\kappa$ tend to zero, one equation at a time.
+
+\emph{\Cref{eq:qs-s1}}: its right-hand side vanishes, so the transverse electric field is curl-free, and there is a
+potential with $\Ev_t = -\gradt\phi$.
+
+\emph{\Cref{eq:qs-s2}}: its right-hand side vanishes, so $\gradt E_z = 0$: $E_z$ is constant over the cross-section.
+On a perfect conductor $E_z$ is a tangential component and must vanish. So the constant is zero: $E_z = 0$.
+
+\emph{\Cref{eq:qs-s4}}: in the same way $\gradt H_z = 0$ and $H_z$ is a constant. A uniform axial magnetic field
+filling the whole cross-section is the field of a solenoid, not of a transmission line; for an open line such as the
+microstrip it must vanish far from the strip. So $H_z = 0$ as well.
+
+\emph{\Cref{eq:qs-s5}}: its right-hand side vanishes, so $\gradt\cdot(\epsr\gradt\phi) = 0$, the electrostatic
+equation~\eqref{eq:qs-laplace}.
+
+\emph{\Cref{eq:qs-s3}}: the transverse magnetic field is curl-free as well, which is the magnetostatic equation outside
+current-carrying conductors.
+
+In the limit, then, the transverse electric field is exactly the field of a two-dimensional capacitor and the
+transverse magnetic field is exactly the field of two-dimensional magnetostatics. Such a field, with no longitudinal
+component, is called \emph{transverse electromagnetic}, or TEM.
+
+\subsection{How good is the static field? The first correction}
+
+The limit tells us what the field becomes, not how close the real field is to it. For that we go one step further.
+The static fields $\Ev_t$ and $\tilde\Hv_t$ have some size $E_0 \sim V/d$. Put them back into the right-hand sides of
+\cref{eq:qs-s2,eq:qs-s4}: these are now of size $\kappa E_0$, so the gradients of $E_z$ and $\tilde H_z$, and hence
+$E_z$ and $\tilde H_z$ themselves, are of size $\kappa E_0$. The longitudinal components are small, but not zero:
+\[
+  E_z \sim \kappa\,E_0, \qquad \tilde H_z \sim \kappa\,E_0 .
+\]
+Now put these sizes into the right-hand sides of \cref{eq:qs-s1,eq:qs-s5}. Each right-hand side is $\kappa$ times a
+longitudinal component, that is $\kappa\times\kappa E_0$. So the curl and the divergence of the transverse field,
+which were exactly zero in the limit, are of size $\kappa^2 E_0$:
+\begin{equation}
+  d\,(\partial_x E_y - \partial_y E_x) \sim \kappa^2 E_0, \qquad d\,\gradt\cdot(\epsr\Ev_t) \sim \kappa^2 E_0 .
+  \label{eq:qs-kappa2}
+\end{equation}
+The static field is correct up to a relative error of order $\kappa^2$. This is the key result: the error is not
+$\kappa$ but its \emph{square}. For the FR-4 microstrip, $\kappa^2 = 5\times10^{-4}$ at \SI{1}{GHz},
+$0.05$ at \SI{10}{GHz} and $0.19$ at \SI{20}{GHz}. The order-of-magnitude argument does not give the constant in
+front of $\kappa^2$; for that we need a full solution.
+
+Such a solution exists in the form of a fitted closed form, the dispersion model of \textcite{KirschningJansen1982},
+which gives the effective permittivity of a microstrip as a function of frequency (the effective permittivity is
+defined in \cref{sec:qs-microstrip}; here it is enough to know that it fixes the speed of the wave). Its stated
+accuracy is $0.6\%$ for substrates up to about $0.13$ wavelengths thick. \Cref{fig:qs-kappa} compares its frequency
+dependence with $\kappa^2$. The relative change of the effective permittivity with respect to its static value is
+$6\times10^{-4}$ at \SI{1}{GHz}, $1.6\%$ at \SI{10}{GHz} and $4\%$ at \SI{20}{GHz}, against $\kappa^2 = 5\times10^{-4}$,
+$5\%$ and $19\%$. The two are of the same order, as the argument predicts; the fitted formula grows a little more
+slowly than $f^2$ (as $f^{1.6}$), so at high frequency the actual change is a fraction of $\kappa^2$. For this laminate, the static description is accurate to one or two per cent up to
+\SI{10}{GHz}; a thinner substrate pushes this limit up in proportion.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[sifem, width=0.68\linewidth, height=0.46\linewidth, xlabel={frequency $f$ [\si{GHz}]},
+        ylabel={relative size}, xmin=0.5, xmax=40, ymin=1e-4, ymax=1, legend pos=north west,
+        legend cell align=left, log ticks with fixed point, xtick={1,2,5,10,20,40}]
+      \addplot[sgray, thick, dashed] table[x=f, y=kappa2] {../figures/data/ch03_kappa.dat};
+      \addlegendentry{$\kappa^2 = (kh)^2$}
+      \addplot[sblue, thick] table[x=f, y expr=\thisrow{ee1}/3.16782-1] {../figures/data/ch03_dispersion.dat};
+      \addlegendentry{$\epseff(f)/\epseff(0) - 1$, $w/h = 1$}
+      \addplot[sred, thick, densely dotted] table[x=f, y expr=\thisrow{ee50}/3.33134-1] {../figures/data/ch03_dispersion.dat};
+      \addlegendentry{same, $w/h = 1.91$ (\SI{50}{\ohm})}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{How static is the microstrip? FR-4 microstrip, $h = \SI{0.5}{mm}$, $\epsr = 4.4$. Dashed: the square of the
+    small parameter $\kappa = kh$, $k = 2\pi f\sqrt{\epsr}/c_0$. Solid and dotted: the relative change of the effective
+    permittivity with frequency, from the Kirschning--Jansen dispersion formula, for two strip widths. The actual
+    change is of the order of $\kappa^2$, and a fraction of it at high frequency. Data: \code{book/scripts/ch03\_numbers.py}.}
+  \label{fig:qs-kappa}
+\end{figure}
+
+\subsection{When the static field is exact: one homogeneous dielectric}
+
+There is one case in which the longitudinal components vanish at every frequency, not just in the limit. Suppose
+the whole cross-section is filled with a single dielectric $\epsr$, as in the coax. Look at the bracket on the right
+of \cref{eq:qs-s2}, $n\,\zh\times\Ev_t - \tilde\Hv_t$. If we choose the magnetic field as
+$\tilde\Hv_t = n\,\zh\times\Ev_t$, this bracket is zero, and so is $\gradt E_z$. Put the same choice into the bracket
+of \cref{eq:qs-s4}: using $\zh\times(\zh\times\Ev_t) = -\Ev_t$ for a transverse vector, it becomes
+$-n^2\Ev_t + \epsr\Ev_t$, which is zero if $n^2 = \epsr$. So with $n = \sqrt{\epsr}$, that is with the wave
+travelling at the speed of light in the dielectric, the static field with $E_z = H_z = 0$ solves Maxwell's equations
+exactly. The coax carries a true TEM wave at every frequency (until a second, non-TEM mode can propagate).
+
+Now suppose there are two dielectrics, air ($\epsr = 1$) and a substrate ($\epsr = 4.4$). The bracket of
+\cref{eq:qs-s4} can be made zero in the air with $n = 1$ or in the substrate with $n = \sqrt{4.4}$, but not in both
+at once, because a mode has one speed. The longitudinal components cannot vanish everywhere; they are of size $\kappa$
+and the wave is only \emph{quasi}-TEM. Physically: a wave in air would like to travel at $c_0$, a wave in the
+substrate at $c_0/2.1$; the line forces them to travel together at an intermediate speed, and the small longitudinal
+fields are what makes this compromise possible. As the frequency increases, the field concentrates more and more in
+the substrate and the wave slows down, which is the dispersion of \cref{fig:qs-kappa}.
+
+\subsection{From fields back to circuit quantities}
+
+To finish, we connect the static fields to the voltage, current, charge and flux of the line. Because $\Ev_t$ is a
+gradient (up to $\kappa^2$), the integral of $\Ev_t$ along any path in the cross-section from the ground to a
+conductor gives the same value: the potential difference. This makes the \emph{voltage} of the conductor a
+well-defined quantity, which is not obvious for a time-varying field. The \emph{charge per unit length} on the
+conductor is the flux of $\Dv = \varepsilon\Ev$ out of it, by Gauss's law applied to a slice of line of unit length.
+Similarly, because $\Hv_t$ is curl-free outside the conductors, the line integral of $\Hv_t$ around a conductor does
+not depend on the loop: it is the \emph{current} in that conductor, by Ampère's law. The magnetic \emph{flux per unit
+length} through a ribbon joining the ground to the conductor is well defined too. The capacitance and inductance of
+\cref{sec:qs-what} are therefore the capacitance and inductance of a two-dimensional static problem.
+
+\begin{insummary}
+When the cross-section is small compared with the wavelength, $\kappa = kd \ll 1$, the transverse fields of a line are
+those of 2D electrostatics and magnetostatics, with a relative error of order $\kappa^2$ (about $1\%$ at \SI{10}{GHz}
+for an FR-4 microstrip). With one homogeneous dielectric the wave is exactly TEM; with several it is quasi-TEM and
+slightly dispersive. $C$ and $L$ are therefore capacitance and inductance of a 2D static problem.
+\end{insummary}
+
+%======================================================================================================================
+\section{Parallel plates by hand}
+\label{sec:qs-plates}
+
+The simplest line is made of two flat metal plates of width $w$, a distance $d$ apart, with a dielectric of
+permittivity $\varepsilon$ between them (\cref{fig:qs-sections}a). We assume the plates are much wider than their
+separation, $w\gg d$, and ignore what happens near the edges (the \emph{fringing} field). Between the plates the
+field is then uniform. This is the textbook capacitor, and it gives the whole structure of the theory in a few lines.
+
+\subsection{Capacitance}
+
+Put the bottom plate at \SI{0}{V} and the top plate at $V$. In the dielectric the potential depends only on $y$ and
+satisfies \cref{eq:qs-laplace}, which reduces to $\dd^2\phi/\dd y^2 = 0$. Its solution with $\phi(0) = 0$ and
+$\phi(d) = V$ is the straight line $\phi = Vy/d$. The electric field points from the top plate to the bottom plate,
+$E_y = -V/d$, and has magnitude
+\[
+  E = \frac{V}{d} .
+\]
+On the top plate the field ends on a surface charge of density $\rho_s = \varepsilon E = \varepsilon V/d$ (the
+normal component of $\Dv$ jumps by the surface charge). Over a width $w$, the charge per unit length is
+$Q = \rho_s w = \varepsilon wV/d$, and the capacitance per unit length is
+\begin{equation}
+  C = \frac{Q}{V} = \frac{\varepsilon w}{d} .
+  \label{eq:qs-Cplates}
+\end{equation}
+
+\subsection{Inductance}
+
+Now let a current $I$ flow along $+z$ in the top plate and return along $-z$ in the bottom plate. For wide plates it
+spreads uniformly over the width, as a surface current of density $K = I/w$ (amperes per metre of width). Between two
+opposite current sheets the magnetic field is uniform, parallel to the plates, and equal in magnitude to the surface
+current density, $H = K = I/w$; outside it vanishes. (This is the boundary condition $\nv\times\Hv = \vec K$ at each
+sheet, or Ampère's law around a rectangle that straddles one plate.) The magnetic flux through a rectangle between
+the plates, of height $d$ and unit length along $z$, is
+\[
+  \Psi = \mu_0 H\,d = \frac{\mu_0 d}{w}\,I ,
+\]
+so the inductance per unit length is
+\begin{equation}
+  L = \frac{\Psi}{I} = \frac{\mu_0 d}{w} .
+  \label{eq:qs-Lplates}
+\end{equation}
+\Cref{fig:qs-plates} shows both fields.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.05]
+    \begin{scope}
+      \fill[dielectric] (-2.5,0) rectangle (2.5,1.4);
+      \fill[conductor] (-2.5,1.4) rectangle (2.5,1.52);
+      \fill[conductor] (-2.5,-0.12) rectangle (2.5,0);
+      \foreach \x in {-2.1,-1.5,...,2.1} \draw[sblue, thick, -{Stealth[length=1.6mm]}] (\x,1.37) -- (\x,0.05);
+      \foreach \x in {-2.1,-1.5,...,2.1} {\node[font=\tiny] at (\x,1.65) {$+$}; \node[font=\tiny] at (\x,-0.27) {$-$};}
+      \node[font=\scriptsize] at (0,2.0) {electric field: uniform, $E = V/d$};
+      \node[font=\scriptsize, anchor=east] at (-2.6,1.46) {$V$};
+      \node[font=\scriptsize, anchor=east] at (-2.6,-0.06) {$0$};
+    \end{scope}
+    \begin{scope}[shift={(6.3,0)}]
+      \fill[dielectric] (-2.5,0) rectangle (2.5,1.4);
+      \fill[conductor] (-2.5,1.4) rectangle (2.5,1.52);
+      \fill[conductor] (-2.5,-0.12) rectangle (2.5,0);
+      \foreach \y in {0.35,0.7,1.05} \draw[sred, thick, -{Stealth[length=1.6mm]}] (-2.2,\y) -- (2.2,\y);
+      \foreach \x in {-2.1,-1.2,...,2.1} {
+        \draw[thin] (\x,1.46) circle (0.07); \fill (\x,1.46) circle (0.02);
+        \draw[thin] (\x,-0.06) circle (0.07); \draw[thin] (\x-0.05,-0.11) -- (\x+0.05,-0.01) (\x-0.05,-0.01) -- (\x+0.05,-0.11);
+      }
+      \node[font=\scriptsize] at (0,2.0) {magnetic field: uniform, $H = I/w$};
+      \node[font=\scriptsize, anchor=west] at (2.6,1.46) {$+I$};
+      \node[font=\scriptsize, anchor=west] at (2.6,-0.06) {$-I$};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Fields of wide parallel plates, fringing ignored. Left: with the top plate at voltage $V$, the electric field
+    (blue) is uniform and vertical, and it ends on surface charges $\pm\varepsilon V/d$ per unit area. Right: with a
+    current $I$ out of the page in the top plate ($\odot$) and back in the bottom plate ($\otimes$), the magnetic
+    field (red) is uniform and horizontal. The two fields are perpendicular, as in a plane wave travelling along $z$.}
+  \label{fig:qs-plates}
+\end{figure}
+
+\subsection{What the two results say together}
+
+Multiply \cref{eq:qs-Cplates,eq:qs-Lplates}: the geometry cancels and
+\begin{equation}
+  LC = \mu_0\varepsilon .
+  \label{eq:qs-LCplates}
+\end{equation}
+The phase velocity $v = 1/\sqrt{LC} = 1/\sqrt{\mu_0\varepsilon}$ is the speed of light in the dielectric, as it must be
+for a TEM wave in a homogeneous medium (previous section). The inductance does not contain $\varepsilon$: the
+dielectric changes the capacitance but not the inductance. The characteristic impedance is
+\begin{equation}
+  Z_0 = \sqrt{\frac{L}{C}} = \frac{d}{w}\sqrt{\frac{\mu_0}{\varepsilon}} = \frac{\eta_0}{\sqrt{\epsr}}\,\frac{d}{w},
+  \label{eq:qs-Z0plates}
+\end{equation}
+the wave impedance of the dielectric scaled by the aspect ratio. Wide, close plates give a low impedance; narrow,
+distant plates a high one. Both statements carry over to every line: \emph{$L$ does not depend on the dielectric,
+and $Z_0$ is set by geometry and permittivity together}.
+
+\begin{example}[Plates on FR-4]\label{ex:qs-plates}
+  Take $w = \SI{5}{mm}$, $d = \SI{0.5}{mm}$, $\epsr = 4.4$. Then
+  $C = 8.854\times10^{-12}\times4.4\times10 = \SI{390}{pF/m}$ and $L = 4\pi\times10^{-7}\times0.1 =
+  \SI{126}{nH/m}$. The impedance is $Z_0 = \sqrt{126\times10^{-9}/390\times10^{-12}} = \SI{18.0}{\ohm}$, which is
+  also $(377/\sqrt{4.4})\times0.1$. The velocity is $c_0/\sqrt{4.4} = c_0/2.10$. At \SI{1}{V} the field between the
+  plates is \SI{2000}{V/m} and the line stores $\tfrac12CV^2 = \SI{195}{pJ}$ of electric energy per metre. A
+  \SI{50}{\ohm} line on this substrate would need $w/d = 377/(50\sqrt{4.4}) = 3.6$; at that ratio fringing is no
+  longer negligible, and we will need the microstrip formulas of \cref{sec:qs-microstrip}.
+\end{example}
+
+\begin{insummary}
+For wide plates, $C = \varepsilon w/d$ and $L = \mu_0 d/w$. Their product $LC = \mu_0\varepsilon$ does not depend on
+the geometry, $L$ does not depend on the dielectric, and $Z_0 = (\eta_0/\sqrt{\epsr})\,d/w$.
+\end{insummary}
+
+%======================================================================================================================
+\section{The coaxial line by hand}
+\label{sec:qs-coax}
+
+The coaxial line (\cref{fig:qs-sections}b) is a round inner conductor of radius $a$ inside a round shield of radius
+$b$, with a dielectric $\varepsilon$ between them. Unlike the plates, the coax has no edges, so it can be solved
+exactly; it is the reference against which \cref{ch:fem-static} tests the finite element code.
+
+\subsection{The potential}
+
+Put the inner conductor at $V$ and the shield at \SI{0}{V}. By symmetry the potential depends only on the distance
+$r$ from the axis. In polar coordinates, the two-dimensional Laplace equation for a function of $r$ alone reads
+\[
+  \frac{1}{r}\,\frac{\dd}{\dd r}\!\left(r\,\frac{\dd\phi}{\dd r}\right) = 0 .
+\]
+It says that $r\,\dd\phi/\dd r$ is a constant, call it $-A$. Dividing by $r$ and integrating gives
+$\phi = -A\ln r + B$. The two boundary conditions $\phi(a) = V$ and $\phi(b) = 0$ fix $A = V/\ln(b/a)$ and
+$B = A\ln b$, so
+\begin{equation}
+  \phi(r) = V\,\frac{\ln(b/r)}{\ln(b/a)}, \qquad a\le r\le b .
+  \label{eq:qs-coaxphi}
+\end{equation}
+The electric field is radial, $E_r = -\dd\phi/\dd r$, with magnitude
+\begin{equation}
+  E(r) = \frac{V}{r\ln(b/a)} .
+  \label{eq:qs-coaxE}
+\end{equation}
+It falls off as $1/r$: it is strongest on the surface of the inner conductor. \Cref{fig:qs-coaxfield} shows the
+field lines, the equipotentials and the two profiles.
+
+\subsection{Capacitance}
+
+On the inner conductor, the field ends on a surface charge of density $\varepsilon E(a)$. Over the circumference
+$2\pi a$ the charge per unit length is $Q = 2\pi a\,\varepsilon E(a) = 2\pi\varepsilon V/\ln(b/a)$. Note that the
+radius $a$ cancels: the same $Q$ would be found by Gauss's law on any circle $a < r < b$, because
+$2\pi r\,\varepsilon E(r)$ does not depend on $r$. The capacitance per unit length is
+\begin{equation}
+  C = \frac{2\pi\varepsilon}{\ln(b/a)} .
+  \label{eq:qs-Ccoax}
+\end{equation}
+
+\subsection{Inductance}
+
+Let a current $I$ flow along $+z$ in the inner conductor and return in the shield. By symmetry the magnetic field
+circles the axis, and Ampère's law on a circle of radius $r$ between the conductors gives
+$2\pi r\,H = I$, that is $H(r) = I/(2\pi r)$. (Outside the shield the enclosed current is zero, and so is the field.)
+The flux through a ribbon of unit length along $z$, stretching radially from $r = a$ to $r = b$, is
+\[
+  \Psi = \int_a^b \mu_0 H(r)\,\dd r = \frac{\mu_0 I}{2\pi}\int_a^b\frac{\dd r}{r} = \frac{\mu_0 I}{2\pi}\ln\frac{b}{a},
+\]
+so
+\begin{equation}
+  L = \frac{\mu_0}{2\pi}\ln\frac{b}{a} .
+  \label{eq:qs-Lcoax}
+\end{equation}
+This is the \emph{external} inductance: it counts only the flux between the conductors. With perfect conductors the
+current flows on the surfaces and there is no field inside the metal. Real conductors add a small internal part,
+treated in Chapter~5.
+
+\begin{figure}[t]
+  \centering
+  \begin{minipage}[c]{0.4\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=1.45]
+      \fill[conductor] (0,0) circle (1.4);
+      \fill[dielectric] (0,0) circle (1.32);
+      % equipotentials phi = 0.25, 0.5, 0.75 V: r = b (a/b)^phi, a = 0.377, b = 1.32 (b/a = 3.5)
+      \foreach \p in {0.25,0.5,0.75} \draw[sgray, densely dashed, thin] (0,0) circle ({1.32*pow(1/3.5,\p)});
+      \foreach \t in {0,30,...,330} \draw[sblue, -{Stealth[length=1.5mm]}] (\t:0.40) -- (\t:1.29);
+      \draw[sred, thick, -{Stealth[length=1.4mm]}] (0,0) ++(100:0.6) arc (100:440:0.6);
+      \draw[sred, thick, -{Stealth[length=1.4mm]}] (0,0) ++(100:1.05) arc (100:440:1.05);
+      \fill[conductor] (0,0) circle (0.377);
+      \draw[thin] (0,0) circle (0.12); \fill (0,0) circle (0.035);
+      \node[font=\scriptsize, sred] at (60:0.82) {$H$};
+      \node[font=\scriptsize, sblue, fill=dielectric, inner sep=0.5pt] at (15:1.2) {$E$};
+    \end{tikzpicture}
+  \end{minipage}\hfill
+  \begin{minipage}[c]{0.56\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[width=\linewidth, height=0.62\linewidth, xlabel={radius $r$ [\si{mm}]}, xmin=0.5, xmax=1.75,
+          ymin=0, ymax=1.05, ylabel={$\phi/V$ and $E/E(a)$}, grid=major, legend pos=north east,
+          legend cell align=left]
+        \addplot[sgray, thick, densely dashed, domain=0.5:1.75, samples=60] {ln(1.75/x)/ln(3.5)};
+        \addlegendentry{potential $\phi(r)/V$}
+        \addplot[sblue, thick, domain=0.5:1.75, samples=60] {0.5/x};
+        \addlegendentry{field $E(r)/E(a) = a/r$}
+      \end{axis}
+    \end{tikzpicture}
+  \end{minipage}
+  \caption{Fields of the coax of \cref{ex:qs-coax} ($a = \SI{0.5}{mm}$, $b = \SI{1.75}{mm}$). Left: electric field lines
+    (blue, radial), magnetic field lines (red, circles) for a current out of the page in the inner conductor, and the
+    equipotentials $\phi = 0.25$, $0.5$, $0.75\,V$ (dashed; they crowd towards the inner conductor because the
+    potential is logarithmic). Right: potential and field strength against radius, from \cref{eq:qs-coaxphi,eq:qs-coaxE};
+    the field at the inner conductor is $b/a = 3.5$ times the field at the shield.}
+  \label{fig:qs-coaxfield}
+\end{figure}
+
+\subsection{Impedance and velocity}
+
+Multiplying \cref{eq:qs-Ccoax,eq:qs-Lcoax}, the logarithms cancel and $LC = \mu_0\varepsilon$, exactly as for the
+plates: the coax carries a TEM wave at the speed of light in its dielectric. Its characteristic impedance is
+\begin{equation}
+  Z_0 = \sqrt{\frac{L}{C}} = \frac{1}{2\pi}\sqrt{\frac{\mu_0}{\varepsilon}}\,\ln\frac{b}{a}
+      = \frac{\eta_0}{2\pi\sqrt{\epsr}}\,\ln\frac{b}{a}\approx\frac{\SI{60}{\ohm}}{\sqrt{\epsr}}\,\ln\frac{b}{a} .
+  \label{eq:qs-Z0coax}
+\end{equation}
+The constant is $\eta_0/(2\pi) = \SI{59.96}{\ohm}$, often rounded to \SI{60}{\ohm}.
+
+\begin{example}[A PTFE coaxial cable]\label{ex:qs-coax}
+  A coax has inner radius $a = \SI{0.5}{mm}$, shield radius $b = \SI{1.75}{mm}$ and a PTFE (Teflon) dielectric,
+  $\epsr = 2.1$. Here $b/a = 3.5$ and $\ln(b/a) = 1.2528$.
+  \begin{itemize}
+    \item Capacitance: $C = 2\pi\times8.854\times10^{-12}\times2.1/1.2528 = \SI{93.26}{pF/m}$.
+    \item Inductance: $L = 2\times10^{-7}\times1.2528 = \SI{250.6}{nH/m}$ (using $\mu_0/(2\pi) =
+      \SI{2e-7}{H/m}$).
+    \item Impedance: $Z_0 = \sqrt{250.6\times10^{-9}/93.26\times10^{-12}} = \SI{51.83}{\ohm}$, which is also
+      $59.96\times1.2528/\sqrt{2.1}$.
+    \item Speed and delay: $v = c_0/\sqrt{2.1} = \SI{2.07e8}{m/s}$, a delay of \SI{4.83}{ns} per metre.
+    \item Field: at \SI{1}{V}, $E(a) = 1/(0.5\times10^{-3}\times1.2528) = \SI{1596}{V/m}$ and $E(b) = \SI{456}{V/m}$.
+  \end{itemize}
+  For exactly \SI{50}{\ohm} we invert \cref{eq:qs-Z0coax}: $\ln(b/a) = 50\sqrt{2.1}/59.96 = 1.208$, so $b/a = 3.348$. With
+  air instead of PTFE, $b/a = 2.302$; a \SI{75}{\ohm} PTFE cable (television) needs $b/a = 6.13$.
+
+  The static solution remains the whole story until the first higher mode, TE$_{11}$, can propagate. Its cut-off
+  frequency is roughly where the mean circumference $\pi(a+b)$ equals one wavelength in the dielectric,
+  $f_c\approx c_0/(\pi(a+b)\sqrt{\epsr})\approx\SI{29}{GHz}$ for this cable.
+\end{example}
+
+\begin{insummary}
+The coax has $\phi = V\ln(b/r)/\ln(b/a)$, a radial field falling as $1/r$, $C = 2\pi\varepsilon/\ln(b/a)$ and
+$L = (\mu_0/2\pi)\ln(b/a)$. Again $LC = \mu_0\varepsilon$ and $L$ ignores the dielectric;
+$Z_0 = (\SI{60}{\ohm}/\sqrt{\epsr})\ln(b/a)$, and $b/a = 3.35$ gives \SI{50}{\ohm} with PTFE.
+\end{insummary}
+
+%======================================================================================================================
+\section{Two dielectrics: the microstrip}
+\label{sec:qs-microstrip}
+
+\subsection{What changes}
+
+The microstrip (\cref{fig:qs-sections}c) is a flat strip of width $w$ lying on a dielectric sheet of thickness $h$
+and relative permittivity $\epsr$, which itself lies on a ground plane. Above the strip there is air. Two things
+make it harder than the coax.
+
+First, the field lives partly in the substrate and partly in the air. Most field lines go straight down from the
+strip to the ground plane through the substrate, as between parallel plates; but some leave the top of the strip
+and the edges, arc through the air and come down to the ground plane further away. \Cref{fig:qs-potential} shows
+the potential computed with the finite element solver of \cref{ch:fem-static}: the equipotentials bend where they
+cross the substrate surface, because the normal component of $\Dv = \varepsilon\Ev$ is continuous there, so the
+normal field in the substrate is $4.4$ times weaker than in the air just above it.
+
+Second, as the previous section showed, with two dielectrics the wave is no longer exactly TEM but quasi-TEM. The
+static description still holds, with an error of order $\kappa^2$; we only have to remember that the speed of the
+wave is now intermediate between the speed in air and the speed in the substrate.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=0.76\linewidth, scale only axis, axis equal image, xmin=-4, xmax=4, ymin=0, ymax=4,
+        xlabel={$x/h$}, ylabel={$y/h$}, colormap/viridis, colorbar, point meta min=0, point meta max=1,
+        colorbar style={ylabel={$\phi$ [V]}, width=3mm, ytick={0,0.2,...,1}}, enlargelimits=false,
+        axis on top]
+      \addplot[matrix plot*, mesh/cols=81, point meta=explicit, shader=interp] table[x=x, y=y, meta=phi] {../figures/data/ch03_potential_map.dat};
+      \addplot[white, thin, empty line=jump] table[x=x, y=y] {../figures/data/ch03_potential_contours.dat};
+      \addplot[white, densely dashed, thin] coordinates {(-4,1) (-0.5,1)};
+      \addplot[white, densely dashed, thin] coordinates {(0.5,1) (4,1)};
+      \addplot[sorange, line width=2pt] coordinates {(-0.5,1) (0.5,1)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Potential of a microstrip with the strip at \SI{1}{V} ($w = h$, $\epsr = 4.4$, strip of zero thickness;
+    only the central part of the computational box is shown). White lines: equipotentials $\phi = 0.05, 0.15,
+    \dots, 0.95$; dashed: the substrate surface $y = h$. The equipotentials crowd in the substrate below the strip,
+    where most of the field is, and bend at the substrate surface. Computed with the finite element solver of
+    \cref{ch:fem-static}. Data: \code{book/scripts/ch03\_fields.py}.}
+  \label{fig:qs-potential}
+\end{figure}
+
+\subsection{The effective permittivity}
+
+The parallel plates and the coax taught us that the inductance does not depend on the dielectric (we prove this
+in general in \cref{sec:qs-inductance}). So the microstrip has the same inductance $L$ as the same strip in air.
+Write $C$ for the capacitance with the substrate and $C_0$ for the capacitance of the same geometry with the
+substrate replaced by air. The air-filled line is homogeneous, so it carries a TEM wave at speed $c_0$:
+$1/\sqrt{LC_0} = c_0$. The real line has velocity $v = 1/\sqrt{LC}$. Dividing,
+\begin{equation}
+  v = \frac{c_0}{\sqrt{\epseff}}, \qquad \epseff = \frac{C}{C_0} .
+  \label{eq:qs-epseff}
+\end{equation}
+The \emph{effective permittivity} $\epseff$ is the permittivity of a homogeneous medium in which a wave would travel
+at the speed of the microstrip wave. It is the ratio of two capacitances, with and without the dielectric, and it
+lies between $1$ (all the field in air) and $\epsr$ (all the field in the substrate).
+
+Two limits help to fix ideas. For a very wide strip, $w\gg h$, the line becomes parallel plates filled with
+substrate, and $\epseff\to\epsr$. For a very narrow strip, the field near the strip sees air above and substrate
+below in roughly equal shares, and $\epseff$ tends to the average $(\epsr+1)/2$. For FR-4, $\epseff$ therefore lies
+between $2.7$ and $4.4$, and a typical \SI{50}{\ohm} line sits at about $3.3$.
+
+The impedance follows in the same way. Using $L = 1/(c_0^2C_0)$ from $1/\sqrt{LC_0} = c_0$,
+\begin{equation}
+  Z_0 = \sqrt{\frac{L}{C}} = \frac{1}{c_0\sqrt{C\,C_0}} = \frac{Z_{01}}{\sqrt{\epseff}}, \qquad
+  Z_{01} = \frac{1}{c_0C_0} ,
+  \label{eq:qs-Z0ms}
+\end{equation}
+where $Z_{01}$ is the impedance of the air-filled line. So \emph{two} capacitance calculations, one with and one
+without the dielectric, give the complete lossless line.
+
+\subsection{The Hammerstad--Jensen formulas}
+
+The microstrip has no exact closed-form solution. Engineers use fitted formulas, the most accurate of which, for a
+strip of zero thickness, are those of \textcite{HammerstadJensen1980}, built on the conformal-mapping analysis of
+\textcite{Wheeler1965}. With $u = w/h$ the width-to-height ratio, the impedance of the air-filled line is
+\begin{equation}
+  Z_{01}(u) = \frac{\eta_0}{2\pi}\ln\!\left(\frac{f(u)}{u} + \sqrt{1 + \frac{4}{u^2}}\right),\qquad
+  f(u) = 6 + (2\pi - 6)\exp\!\left[-\left(\frac{30.666}{u}\right)^{0.7528}\right],
+  \label{eq:qs-hjZ}
+\end{equation}
+with a stated accuracy better than $0.01\%$ for $u\le1$ and $0.03\%$ up to $u = 1000$. The effective permittivity is
+\begin{equation}
+  \epseff = \frac{\epsr+1}{2} + \frac{\epsr-1}{2}\left(1 + \frac{10}{u}\right)^{-a(u)\,b(\epsr)},
+  \label{eq:qs-hjeps}
+\end{equation}
+with the two slowly varying exponents
+\[
+  a(u) = 1 + \frac{1}{49}\ln\frac{u^4 + (u/52)^2}{u^4 + 0.432} + \frac{1}{18.7}\ln\!\left[1 + \left(\frac{u}{18.1}\right)^3\right],
+  \qquad
+  b(\epsr) = 0.564\left(\frac{\epsr - 0.9}{\epsr + 3}\right)^{0.053},
+\]
+and a stated accuracy better than $0.2\%$ for $\epsr\le128$ and $0.01\le u\le100$. The structure of
+\cref{eq:qs-hjeps} reflects the two limits just discussed: the first term is the narrow-strip average, and the
+second term goes from $0$ (narrow strip, $u\to0$) to $(\epsr-1)/2$ (wide strip), so that $\epseff$ goes from
+$(\epsr+1)/2$ to $\epsr$. The quoted accuracies are those given in the technical documentation of the open-source
+circuit simulator Qucs.
+
+\begin{example}[An FR-4 microstrip with the Hammerstad--Jensen formulas]\label{ex:qs-hj}
+  Take $h = \SI{0.5}{mm}$, $\epsr = 4.4$ and a strip of the same width, $w = \SI{0.5}{mm}$, so $u = 1$.
+
+  \emph{Air-filled impedance.} The exponential in $f(u)$ is $\exp(-30.666^{0.7528}) = \ee^{-13.2}$, negligible, so
+  $f(1) = 6.000$. The argument of the logarithm is $6 + \sqrt{5} = 8.236$, and
+  $Z_{01} = 59.96\times\ln 8.236 = \SI{126.4}{\ohm}$.
+
+  \emph{Effective permittivity.} The exponents are $a(1) = 0.9927$ and $b(4.4) = 0.5421$, so $ab = 0.5381$, and
+  $(1 + 10)^{-0.5381} = 0.2752$. Then $\epseff = 2.7 + 1.7\times0.2752 = 3.168$, about a quarter of the way from the
+  narrow-strip value $2.7$ to the substrate value $4.4$.
+
+  \emph{Line parameters.} From \cref{eq:qs-Z0ms}, $Z_0 = 126.4/\sqrt{3.168} = \SI{71.0}{\ohm}$. The capacitances are
+  $C_0 = 1/(c_0Z_{01}) = \SI{26.4}{pF/m}$ and $C = \epseff C_0 = \SI{83.6}{pF/m}$; the inductance is
+  $L = Z_{01}/c_0 = \SI{422}{nH/m}$; the delay is $\sqrt{\epseff}/c_0 = \SI{5.94}{ns/m}$.
+
+  \emph{A \SI{50}{\ohm} line.} \SI{71}{\ohm} is too high: the strip must be wider. At $u = 2$ the same steps give
+  $Z_{01} = \SI{89.0}{\ohm}$, $\epseff = 3.344$ and $Z_0 = \SI{48.7}{\ohm}$, now slightly too low. Solving
+  $Z_0(u) = \SI{50}{\ohm}$ numerically gives $u = 1.91$, a strip $\SI{0.96}{mm}$ wide, with $\epseff = 3.33$.
+
+  The finite element solver of \cref{ch:fem-static} gives $Z_0 = \SI{71.01}{\ohm}$ at $u = 1$ and \SI{48.68}{\ohm}
+  at $u = 2$, within $3\times10^{-4}$ of these values (\cref{sec:fs-verification}).
+\end{example}
+
+\Cref{fig:qs-hj} shows $Z_0$ and $\epseff$ over a wide range of widths. The impedance falls steadily as the strip
+widens (more capacitance, less inductance), from about \SI{150}{\ohm} at $u = 0.1$ to \SI{15}{\ohm} at $u = 10$.
+The effective permittivity rises from $2.9$ to $3.9$ over the same range, as more of the field is drawn into the
+substrate under a wider strip.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=17mm}, width=0.46\linewidth,
+        height=0.38\linewidth, xmode=log, grid=major, xlabel={$u = w/h$}, xmin=0.1, xmax=10,
+        fixed log x, xtick={0.1,0.3,1,3,10}, legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[ylabel={impedance [\si{\ohm}]}, ymode=log, ymin=10, ymax=300, legend pos=south west,
+          log ticks with fixed point, ytick={10,20,50,100,200}, title={\footnotesize (a) $Z_{01}$ and $Z_0$}]
+        \addplot[sgray, thick] table[x=u, y=Z01] {../figures/data/ch03_microstrip_hj.dat};
+        \addlegendentry{air-filled, $Z_{01}$}
+        \addplot[sblue, thick] table[x=u, y=Z0] {../figures/data/ch03_microstrip_hj.dat};
+        \addlegendentry{on FR-4, $Z_0$}
+        \addplot[sred, only marks, mark=*, mark size=1.6pt] coordinates {(1.9138,50)};
+        \addplot[sgray, dotted] coordinates {(0.1,50) (10,50)};
+      \nextgroupplot[ylabel={$\epseff$}, ymin=2.6, ymax=4.5, legend pos=north west, title={\footnotesize (b) $\epseff$}]
+        \addplot[sblue, thick] table[x=u, y=epseff] {../figures/data/ch03_microstrip_hj.dat};
+        \addlegendentry{Hammerstad--Jensen}
+        \addplot[sgray, dashed] coordinates {(0.1,2.7) (10,2.7)};
+        \addlegendentry{$(\epsr+1)/2$ and $\epsr$}
+        \addplot[sgray, dashed] coordinates {(0.1,4.4) (10,4.4)};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Microstrip on FR-4 ($\epsr = 4.4$, zero thickness) from the Hammerstad--Jensen formulas. (a) Impedance of
+    the air-filled line and of the line on the substrate; the dot marks the \SI{50}{\ohm} design, $w/h = 1.91$.
+    (b) Effective permittivity, between the narrow-strip limit $(\epsr+1)/2 = 2.7$ and the wide-strip limit
+    $\epsr = 4.4$. Data: \code{book/scripts/ch03\_microstrip.py}.}
+  \label{fig:qs-hj}
+\end{figure}
+
+\begin{insummary}
+In a microstrip the field is partly in air and partly in the substrate, and the wave is quasi-TEM. Its speed is
+$c_0/\sqrt{\epseff}$ with $\epseff = C/C_0$, between $(\epsr+1)/2$ and $\epsr$, and its impedance is
+$Z_0 = 1/(c_0\sqrt{CC_0})$. Two capacitances, with and without the substrate, give the whole lossless line. On
+\SI{0.5}{mm} of FR-4 a \SI{50}{\ohm} strip is \SI{0.96}{mm} wide.
+\end{insummary}
+
+%======================================================================================================================
+\section{Dielectric loss: the conductance \texorpdfstring{$G$}{G}}
+\label{sec:qs-loss}
+
+\subsection{A lossy dielectric as a complex permittivity}
+
+Real dielectrics absorb a little energy from the field. Two mechanisms contribute: a small conduction current, if the
+material conducts slightly, and the lag of the molecular polarisation behind the oscillating field, which dissipates
+energy as heat. Both produce a current density in phase with the electric field, on top of the displacement current
+$\jj\omega\varepsilon\Ev$, which is a quarter period ahead of it.
+
+Take conduction first. With a conductivity $\sigma$, Ampère's law in the dielectric reads
+$\curl\Hv = \sigma\Ev + \jj\omega\varepsilon\Ev$. We can write the right-hand side as a single displacement-like
+term,
+\[
+  \sigma\Ev + \jj\omega\varepsilon\Ev = \jj\omega\left(\varepsilon - \jj\frac{\sigma}{\omega}\right)\Ev
+  = \jj\omega\,\varepsilon_c\Ev .
+\]
+The quantity $\varepsilon_c = \varepsilon - \jj\sigma/\omega$ is a \emph{complex permittivity}. Polarisation loss
+gives a term of the same form. Whatever the mechanism, it is customary to write
+\begin{equation}
+  \varepsilon_c = \varepsilon' - \jj\varepsilon'' = \varepsilon_0\epsr\,(1 - \jj\tand), \qquad
+  \tand = \frac{\varepsilon''}{\varepsilon'} ,
+  \label{eq:qs-epsc}
+\end{equation}
+where $\tand$, the \emph{loss tangent}, is the ratio of the in-phase (lossy) current to the quadrature (reactive)
+current. FR-4 has $\tand\approx0.02$; PTFE $2\times10^{-4}$; good high-frequency laminates around $0.002$.
+
+The minus sign in front of $\jj\varepsilon''$ comes from the time convention $\ee^{+\jj\omega t}$ used throughout this
+book: with it, a positive $\varepsilon''$ means loss. In the physics convention $\ee^{-\mathrm i\omega t}$, the same
+material is written $\varepsilon' + \mathrm i\varepsilon''$; the two are the same once $\jj$ is replaced by
+$-\mathrm i$.
+
+\subsection{The static problem with a complex permittivity}
+
+How does a complex permittivity enter the static problem of \cref{sec:qs-quasitem}? Take the divergence of Ampère's
+law. The divergence of a curl is zero, so $\divg(\jj\omega\varepsilon_c\Ev) = 0$: the total current density, conduction
+plus displacement, has no sources. With $\Ev = -\grad\phi$ this gives
+\begin{equation}
+  \gradt\cdot(\varepsilon_c\,\gradt\phi) = 0 ,
+  \label{eq:qs-laplacec}
+\end{equation}
+the electrostatic equation with $\varepsilon$ replaced by $\varepsilon_c$. This is more than a formal substitution.
+At the interface between two lossy dielectrics, it is the normal component of the \emph{total current}
+$\jj\omega\varepsilon_c\Ev$ that is continuous, not the normal component of $\Dv$. If the two regions have different
+loss tangents, the ratio of their complex permittivities is complex, and the field in each region is not simply in
+phase with the applied voltage.
+
+Solving \cref{eq:qs-laplacec} gives a complex charge per unit length on the conductor, $Q = C_cV$, with a complex
+capacitance $C_c = C' - \jj C''$. The current that flows from the conductor into the dielectric is
+$I = \jj\omega Q = \jj\omega C_cV = (\omega C'' + \jj\omega C')\,V$. The telegrapher equations call this current
+$(G + \jj\omega C)V$. Comparing the real and imaginary parts,
+\begin{equation}
+  \boxed{\;C = \Real C_c, \qquad G = \omega C'' = -\omega\,\Imag C_c .\;}
+  \label{eq:qs-G}
+\end{equation}
+\emph{One} static calculation with the complex permittivity gives both $C$ and $G$.
+
+\subsection{One dielectric: \texorpdfstring{$G = \omega C\tand$}{G = omega C tan delta}}
+
+If a single dielectric fills the line, $\varepsilon_c$ is the same complex number everywhere. The potential is then
+the same as without loss (the factor $1 - \jj\tand$ cancels in \cref{eq:qs-laplacec}), and the charge is simply
+multiplied by that factor: $C_c = (1 - \jj\tand)C$. Hence
+\begin{equation}
+  G = \omega\,C\,\tand .
+  \label{eq:qs-Ghom}
+\end{equation}
+For the PTFE coax of \cref{ex:qs-coax} at \SI{1}{GHz}, $G = 2\pi\times10^9\times93.26\times10^{-12}\times2\times10^{-4}
+= \SI{0.117}{mS/m}$. The conductance grows linearly with frequency: this is why dielectric loss, negligible at low
+frequency, becomes the dominant loss of long lines at high frequency.
+
+\subsection{Two dielectrics in series: a calculation by hand}
+
+To see what happens with two lossy materials, return to the parallel plates and fill the gap with two layers:
+thickness $d_1$ and complex permittivity $\varepsilon_{1c}$ against the bottom plate, $d_2$ and $\varepsilon_{2c}$ on
+top. The field in each layer is uniform and vertical. At the interface the normal total current is continuous, so
+$\varepsilon_{1c}E_1 = \varepsilon_{2c}E_2$; call this common value $D$. The voltage is the sum of the two drops,
+$V = E_1d_1 + E_2d_2 = D\,(d_1/\varepsilon_{1c} + d_2/\varepsilon_{2c})$, and the charge per unit length on the top
+plate is $Dw$. So
+\begin{equation}
+  C_c = \frac{w}{d_1/\varepsilon_{1c} + d_2/\varepsilon_{2c}} ,
+  \label{eq:qs-series}
+\end{equation}
+two capacitors in series, each with its complex permittivity. The resulting loss is not a simple average of the two
+loss tangents. \Cref{ch:fem-static} uses exactly this kind of layered arrangement, in a coax, as an exact test of the
+computed $G$.
+
+\subsection{The filling factor: how much of the loss a microstrip sees}
+
+In a microstrip only the substrate is lossy; the air is not. Intuitively, the line should see a loss tangent smaller
+than the substrate's, in proportion to how much of the field is in the substrate. This intuition can be made exact
+for small loss, and the argument is worth following because it reappears in \cref{ch:fem-static}.
+
+We use one fact about electrostatics, proved in \cref{ch:fem-static}: \emph{at fixed conductor voltages, the
+potential arranges itself so as to minimise the stored energy}. For one conductor at \SI{1}{V}, this minimum energy is
+$\tfrac12C$, so
+\begin{equation}
+  C = \min_u\int\varepsilon\,\abs{\gradt u}^2\,\dd A ,
+  \label{eq:qs-mincap}
+\end{equation}
+where the minimum is over all potentials $u$ equal to \SI{1}{V} on the strip and \SI{0}{V} on the ground, and the
+integral runs over the cross-section.
+
+Now change the permittivity of the substrate slightly, from $\varepsilon_s$ to $\varepsilon_s + \delta\varepsilon$.
+Two things change in \cref{eq:qs-mincap}: the integrand, explicitly, and the minimising potential. But the
+potential sits at a minimum, where the energy is flat: a small change of the potential changes the energy only to
+second order. To first order, only the explicit change counts, and
+\[
+  \delta C = \delta\varepsilon\int_{\mathrm{substrate}}\abs{\gradt\phi}^2\,\dd A ,
+\]
+where $\phi$ is the unperturbed potential. A small loss is precisely such a change: $\delta\varepsilon =
+-\jj\varepsilon_s\tand$. The capacitance acquires an imaginary part $-\jj\tand\,\varepsilon_s\int_{\mathrm{sub}}
+\abs{\gradt\phi}^2\dd A$, and by \cref{eq:qs-G} the effective loss tangent of the line, $\tand_{\mathrm{eff}} =
+G/(\omega C)$, is
+\begin{equation}
+  \frac{\tand_{\mathrm{eff}}}{\tand} = q, \qquad
+  q = \frac{\int_{\mathrm{substrate}}\varepsilon_s\abs{\gradt\phi}^2\,\dd A}{\int\varepsilon\abs{\gradt\phi}^2\,\dd A} .
+  \label{eq:qs-filling}
+\end{equation}
+The \emph{filling factor} $q$ is the fraction of the electric energy stored in the substrate. Our intuition was right,
+with \enquote{field} made precise as \enquote{electric energy}.
+
+The same formula gives a way to compute $q$ from any formula for $\epseff$. The relation $\delta C =
+\delta\varepsilon_s\int_{\mathrm{sub}}\abs{\gradt\phi}^2\dd A$ says that $q = (\varepsilon_s/C)\,\partial C/\partial
+\varepsilon_s$, and since $C = \epseff C_0$ with $C_0$ independent of the substrate,
+\begin{equation}
+  q = \frac{\partial\ln\epseff}{\partial\ln\epsr} .
+  \label{eq:qs-qderiv}
+\end{equation}
+For the microstrip of \cref{ex:qs-hj} ($u = 1$), differentiating the Hammerstad--Jensen formula numerically gives
+$q = 0.879$: $88\%$ of the electric energy is in the substrate, and the line sees $\tand_{\mathrm{eff}} = 0.0176$ for
+a substrate with $\tand = 0.02$. The finite element solver of \cref{ch:fem-static}, which computes $G$ directly from
+\cref{eq:qs-G}, gives $0.01755$.
+
+Textbooks \parencite[sec.~3.8]{Pozar2012} use the simpler estimate $q\approx\epsr(\epseff-1)/(\epseff(\epsr-1))$,
+which is \cref{eq:qs-qderiv} under the assumption that $\epseff$ depends linearly on $\epsr$ at fixed geometry. It
+gives $0.886$, about $1\%$ too high. \Cref{fig:qs-filling} compares the two over the range of widths.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{semilogxaxis}[sifem, width=0.66\linewidth, height=0.42\linewidth, xlabel={$u = w/h$},
+        ylabel={filling factor $q$}, xmin=0.1, xmax=10, ymin=0.8, ymax=1.0, fixed log x,
+        xtick={0.1,0.3,1,3,10}, legend pos=north west, legend cell align=left,
+        yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2}]
+      \addplot[sblue, thick] table[x=u, y=q] {../figures/data/ch03_filling.dat};
+      \addlegendentry{$\partial\ln\epseff/\partial\ln\epsr$, exact for small loss}
+      \addplot[sred, thick, dashed] table[x=u, y=qlin] {../figures/data/ch03_filling.dat};
+      \addlegendentry{$\epsr(\epseff-1)/(\epseff(\epsr-1))$, linear estimate}
+      \addplot[only marks, mark=*, mark size=1.6pt, black] table[x=u, y expr=\thisrow{tandeff}/0.02] {../figures/data/ch03_microstrip_fem.dat};
+      \addlegendentry{$G/(\omega C\tand)$, finite elements (Ch.~4)}
+    \end{semilogxaxis}
+  \end{tikzpicture}
+  \caption{Filling factor of the FR-4 microstrip (fraction of the electric energy in the substrate), which is also
+    the ratio $\tand_{\mathrm{eff}}/\tand$. Solid: \cref{eq:qs-qderiv} applied to the Hammerstad--Jensen formula.
+    Dashed: the usual textbook estimate, about $1\%$ high. Dots: $G/(\omega C\tand)$ from the complex finite element
+    solve of \cref{ch:fem-static} ($\tand = 0.02$). Data: \code{ch03\_numbers.py}, \code{ch03\_microstrip.py}.}
+  \label{fig:qs-filling}
+\end{figure}
+
+\subsection{What the loss does to the signal}
+
+For a line with small losses, \cref{ch:tlines} showed that the dielectric part of the attenuation constant is
+$\alpha_d\approx GZ_0/2$ (nepers per metre). For the near-\SI{50}{\ohm} microstrip with $u = 2$ ($Z_0 = \SI{48.7}{\ohm}$,
+$q = 0.90$, $C = \SI{125}{pF/m}$) at \SI{1}{GHz}, $G = \omega q\tand C = \SI{14.2}{mS/m}$ and $\alpha_d =
+\SI{0.345}{Np/m}$, that is \SI{3.0}{dB/m}. Because $G$ grows with frequency, at \SI{10}{GHz} the loss is
+\SI{30}{dB/m}: a \SI{10}{GHz} signal loses half its power in ten centimetres of FR-4 from the dielectric alone. This
+is the main reason why fast, long links use low-loss laminates.
+
+We have assumed $\epsr$ and $\tand$ independent of frequency, so that $G\propto f$. Real laminates have a slowly
+varying permittivity and loss tangent, and a wideband model must respect causality (the real and imaginary parts of
+$\varepsilon_c$ are linked). This affects only the values of $\varepsilon_c$ fed into the static problem at each
+frequency, not the method.
+
+\begin{insummary}
+A lossy dielectric is a complex permittivity $\varepsilon_0\epsr(1-\jj\tand)$ (minus sign from $\ee^{+\jj\omega t}$).
+The static problem with $\varepsilon_c$ gives a complex capacitance, and $C = \Real C_c$, $G = -\omega\Imag C_c$. For
+one dielectric $G = \omega C\tand$; in a microstrip $G = \omega C\,q\tand$, where the filling factor $q\approx0.88$ is
+the fraction of electric energy in the substrate.
+\end{insummary}
+
+%======================================================================================================================
+\section{Why the inductance comes from the air-filled capacitance}
+\label{sec:qs-inductance}
+
+\subsection{What the examples suggest}
+
+For both the parallel plates and the coax we found $LC = \mu_0\varepsilon$, with an inductance that does not depend
+on the dielectric. Since a vacuum-filled line has $LC_0 = \mu_0\varepsilon_0$, this means
+\begin{equation}
+  L = \frac{\mu_0\varepsilon_0}{C_0} = \frac{1}{c_0^2\,C_0} :
+  \label{eq:qs-Lscalar}
+\end{equation}
+the inductance is known as soon as we know the capacitance of the line \emph{without} its dielectric. We used this
+for the microstrip. We now show that it holds for every cross-section, which is how the code computes $L$: with no
+magnetostatic solver at all.
+
+\subsection{Magnetostatics in the cross-section}
+
+Let currents flow along $z$ in the conductors. In the cross-section the magnetic field $\Bv = \mu_0\Hv$ is
+transverse (we showed $H_z\approx0$). A transverse, divergence-free field in the plane can always be written with a
+single scalar function, the $z$ component of the vector potential, $A_z(x,y)$:
+\[
+  \Bv = \curl(A_z\zh) = \left(\partial_yA_z,\; -\partial_xA_z\right) = \gradt A_z\times\zh .
+\]
+So $\Bv$ is $\gradt A_z$ turned by $-\ang{90}$; the field lines of $\Bv$ are the level lines of $A_z$. We now derive
+four facts about $A_z$, one at a time, and compare each with electrostatics.
+
+\emph{1. $A_z$ satisfies Laplace's equation outside the conductors.} Ampère's law in the dielectric, where no current
+flows, says $\curl\Bv = 0$ (to order $\kappa^2$). Computing the $z$ component of $\curl(\gradt A_z\times\zh)$ gives
+$-(\partial_x^2 + \partial_y^2)A_z$. So $\gradt^2A_z = 0$, with $\mu = \mu_0$ everywhere because the materials are
+non-magnetic. Compare: $\gradt^2\phi = 0$ in vacuum.
+
+\emph{2. $A_z$ is constant on each conductor.} A perfect conductor admits no normal magnetic field at its surface
+(the field cannot penetrate it). If $\nv$ is the normal and $\vec s = \zh\times\nv$ the unit tangent along the
+surface in the cross-section, then $\Bv\cdot\nv = (\gradt A_z\times\zh)\cdot\nv = \gradt A_z\cdot(\zh\times\nv) =
+\partial A_z/\partial s$. The normal field vanishes, so the derivative of $A_z$ along the surface vanishes: $A_z$ is
+constant on the conductor. Compare: $\phi$ is constant on a conductor.
+
+\emph{3. The flux is a difference of $A_z$.} Take a ribbon of unit length along $z$ whose edges are a line on the
+ground and a line on conductor $i$. By Stokes' theorem, the flux of $\Bv$ through it is the circulation of
+$\Av = A_z\zh$ around its boundary. Only the two edges along $z$ contribute (the short sides are perpendicular to
+$\Av$), so the flux per unit length is $\Psi_i = A_z|_{\Gamma_i} - A_z|_{\Gamma_0}$, the difference of the values on
+the conductor and on the ground. Compare: the voltage is $V_i = \phi|_{\Gamma_i} - \phi|_{\Gamma_0}$.
+
+\emph{4. The current is a flux of $\gradt A_z$.} Ampère's law around conductor $i$ gives its current,
+$I_i = \oint\Hv\cdot\dd\vec s$. With $\Hv = \Bv/\mu_0 = (\gradt A_z\times\zh)/\mu_0$ and the tangent $\vec s =
+\zh\times\nv$, the integrand is $(\gradt A_z\times\zh)\cdot(\zh\times\nv)/\mu_0 = -\partial A_z/\partial n\,/\mu_0$, so
+\[
+  \mu_0 I_i = -\oint_{\Gamma_i}\frac{\partial A_z}{\partial n}\,\dd s .
+\]
+Compare: by Gauss's law, $Q_i/\varepsilon_0 = -\oint_{\Gamma_i}\partial\phi/\partial n\,\dd s$ in vacuum.
+
+\subsection{The dictionary}
+
+The four facts say that the magnetostatic problem for $A_z$ is \emph{the same mathematical problem} as electrostatics
+in vacuum, with the dictionary of \cref{tab:qs-dictionary}. In electrostatics in vacuum, $Q = C_0V$. Translating,
+$\mu_0 I = (C_0/\varepsilon_0)\,\Psi$, that is $\Psi = \mu_0\varepsilon_0C_0^{-1}I$, and since $\Psi = LI$,
+\begin{equation}
+  \boxed{\;L = \mu_0\varepsilon_0\,C_0^{-1} = \frac{1}{c_0^2\,C_0}.\;}
+  \label{eq:qs-L}
+\end{equation}
+
+\begin{table}[t]
+  \centering
+  \caption{The magnetostatic problem of a line cross-section is the electrostatic problem in vacuum under this
+    dictionary. Both functions are harmonic outside the conductors and constant on each conductor.}
+  \label{tab:qs-dictionary}
+  \small
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    & Electrostatics (vacuum) & Magnetostatics\\
+    \midrule
+    potential function & $\phi$ & $A_z$\\
+    on conductor $i$ & $\phi = $ constant & $A_z = $ constant\\
+    difference conductor $-$ ground & voltage $V_i$ & flux per unit length $\Psi_i$\\
+    flux of the gradient out of conductor $i$ & $Q_i/\varepsilon_0$ & $\mu_0I_i$\\
+    linear relation & $Q = C_0V$ & $\Psi = LI$, $L = \mu_0\varepsilon_0/C_0$\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The dielectric does not appear because the magnetic field does not see it: the materials are non-magnetic, so the
+magnetostatic problem has $\mu_0$ everywhere, whatever $\varepsilon$ is. Two caveats. The result is the
+\emph{external} inductance of perfect conductors; at finite conductivity the current penetrates a skin depth into the
+metal and adds an internal inductance and a resistance, both computed in Chapter~5. And it would fail for a magnetic
+substrate ($\mu\neq\mu_0$), which signal-integrity boards do not use.
+
+For the microstrip of \cref{ex:qs-hj}, \cref{eq:qs-L} gives $L = 1/(c_0^2\times\SI{26.4}{pF/m}) = \SI{422}{nH/m}$.
+Combined with $C$, it gives back the impedance and effective permittivity of \cref{eq:qs-Z0ms,eq:qs-epseff}.
+
+\begin{insummary}
+The magnetostatic problem for $A_z$ is electrostatics in vacuum in disguise ($A_z\leftrightarrow\phi$,
+$\Psi\leftrightarrow V$, $\mu_0I\leftrightarrow Q/\varepsilon_0$). Hence $L = 1/(c_0^2C_0)$, with $C_0$ the capacitance
+of the line with every dielectric replaced by vacuum. This is the external inductance; the internal part comes from
+the skin effect.
+\end{insummary}
+
+%======================================================================================================================
+\section{Several conductors: capacitance matrix and coupled lines}
+\label{sec:qs-coupled}
+
+\subsection{Two strips over a ground plane}
+
+Signal-integrity problems rarely involve a single line. Neighbouring traces interact (crosstalk), and fast signals
+are usually sent on a \emph{differential pair}: two strips driven with opposite voltages. We therefore need the
+capacitance and inductance of several conductors. We start with the simplest case, two identical strips side by side
+over a common ground plane (\cref{fig:qs-twostrips}), and generalise at the end.
+
+With two strips, the charges $Q_1$, $Q_2$ depend on both voltages $V_1$, $V_2$. To find out how, we do two
+experiments, each a static problem of the kind we already know.
+
+\emph{Experiment 1: strip 1 at \SI{1}{V}, strip 2 grounded.} Field lines leave strip 1. Most go down to the ground
+plane; some end on strip 2, which is at \SI{0}{V}, like the ground. Strip 1 carries a positive charge, which we call
+$C_{11}$ (coulombs per metre, for one volt). Strip 2 receives field lines, so it carries a \emph{negative} charge,
+which we call $C_{21}$. Strip 2 is connected to ground, and the charge flows onto it from ground: it is the charge
+\emph{induced} by its neighbour.
+
+\emph{Experiment 2: strip 2 at \SI{1}{V}, strip 1 grounded.} By the same reasoning, strip 2 carries $C_{22} > 0$ and
+strip 1 carries $C_{12} < 0$.
+
+Because the electrostatic problem is linear, the solution for arbitrary voltages $V_1$, $V_2$ is $V_1$ times the
+first plus $V_2$ times the second, and so are the charges:
+\begin{equation}
+  \begin{aligned}
+    Q_1 &= C_{11}V_1 + C_{12}V_2,\\
+    Q_2 &= C_{21}V_1 + C_{22}V_2,
+  \end{aligned}
+  \qquad\text{that is}\qquad
+  \vec Q = \Mat C\,\vec V, \quad \Mat C = \begin{pmatrix} C_{11} & C_{12}\\ C_{21} & C_{22}\end{pmatrix} .
+  \label{eq:qs-Cmatrix}
+\end{equation}
+The entry $C_{ij}$ is \emph{the charge on conductor $i$ when conductor $j$ is at \SI{1}{V} and every other conductor
+is grounded}. This matrix is called the Maxwell capacitance matrix, and it is the one that enters the telegrapher
+equations of a multiconductor line.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.5\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=0.85]
+      \fill[substrate] (-3.2,0) rectangle (3.2,1);
+      \draw[line width=1.4pt, conductor] (-3.2,0) -- (3.2,0);
+      \foreach \dx in {-0.4,0,0.4} \draw[sblue, -{Stealth[length=1.2mm]}] (-1+\dx,1) -- (-1+\dx,0.06);
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-1.6,1.05) .. controls (-2.0,1.3) .. (-2.3,0.06);
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-1.2,1.12) .. controls (-1.6,2.3) and (-2.8,1.9) .. (-3.0,0.06);
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-0.4,1.06) -- (0.4,1.06);
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-0.7,1.12) .. controls (-0.5,1.9) and (0.5,1.9) .. (0.8,1.13);
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-0.45,1.08) .. controls (0,1.35) and (0.25,0.8) .. (0.3,0.06);
+      \fill[conductor] (-1.6,1) rectangle (-0.4,1.12);
+      \fill[conductor] (0.4,1) rectangle (1.6,1.12);
+      \node[font=\scriptsize] at (-1.6,2.55) {strip 1: $1$\,V, $Q_1 = C_{11}$};
+      \node[font=\scriptsize, anchor=west] at (1.75,1.75) {strip 2: $0$\,V};
+      \node[font=\scriptsize, anchor=west] at (1.75,1.4) {$Q_2 = C_{21} < 0$};
+      \foreach \x in {0.55,0.8,1.05} \node[font=\tiny] at (\x,1.22) {$-$};
+    \end{tikzpicture}
+    \caption{Experiment 1.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.45\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=0.85]
+      \draw[line width=1.4pt, conductor] (-2.6,0) -- (2.6,0);
+      \fill[conductor] (-1.6,1.6) rectangle (-0.4,1.72);
+      \fill[conductor] (0.4,1.6) rectangle (1.6,1.72);
+      \node[font=\scriptsize, above] at (-1,1.72) {1};
+      \node[font=\scriptsize, above] at (1,1.72) {2};
+      % capacitors: C1g, C2g to ground, Cm between
+      \tikzset{capplate/.style={line width=0.8pt}}
+      \draw (-1,1.6) -- (-1,0.92); \draw[capplate] (-1.25,0.92) -- (-0.75,0.92); \draw[capplate] (-1.25,0.78) -- (-0.75,0.78); \draw (-1,0.78) -- (-1,0);
+      \draw (1,1.6) -- (1,0.92); \draw[capplate] (1.25,0.92) -- (0.75,0.92); \draw[capplate] (1.25,0.78) -- (0.75,0.78); \draw (1,0.78) -- (1,0);
+      \draw (-0.4,1.66) -- (-0.07,1.66); \draw[capplate] (-0.07,1.41) -- (-0.07,1.91); \draw[capplate] (0.07,1.41) -- (0.07,1.91); \draw (0.07,1.66) -- (0.4,1.66);
+      \node[font=\scriptsize, anchor=east] at (-1.3,0.85) {$C_{11}+C_{12}$};
+      \node[font=\scriptsize, anchor=west] at (1.3,0.85) {$C_{22}+C_{21}$};
+      \node[font=\scriptsize] at (0,2.15) {$-C_{12}$};
+      \node[font=\scriptsize] at (0,-0.3) {ground};
+    \end{tikzpicture}
+    \caption{Equivalent capacitor network.}
+  \end{subfigure}
+  \caption{Two strips over a ground plane. (a) The first experiment: strip 1 at \SI{1}{V}, strip 2 and the ground at
+    \SI{0}{V}. Field lines (sketched) go from strip 1 to the ground and to strip 2; strip 2 acquires a negative
+    induced charge, so $C_{21} < 0$. (b) The same physics as a circuit: a capacitance from each strip to ground (the
+    row sum of $\Mat C$) and a mutual capacitance $-C_{12} > 0$ between the strips.}
+  \label{fig:qs-twostrips}
+\end{figure}
+
+\subsection{Sign rules and what they mean}
+
+The entries of $\Mat C$ obey four rules. Each has a physical meaning, and each is a useful check on any computed
+matrix.
+
+\emph{The diagonal is positive}, $C_{ii} > 0$: a conductor raised to a positive voltage, with everything else
+grounded, carries a positive charge.
+
+\emph{The off-diagonal entries are negative}, $C_{ij}\le0$ for $i\ne j$: a grounded conductor near a positive
+conductor acquires a negative induced charge. Mathematically, this is the maximum principle: the potential of
+experiment $j$ lies between \SI{0}{V} and \SI{1}{V} everywhere, so near the grounded conductor $i$ it can only increase
+away from the surface, and the field points into conductor $i$.
+
+\emph{The matrix is symmetric}, $C_{12} = C_{21}$: the charge induced on strip 2 by one volt on strip 1 equals the
+charge induced on strip 1 by one volt on strip 2. This holds even if the strips have different widths. It is a
+reciprocity property; \cref{ch:fem-static} proves it from an energy identity.
+
+\emph{Each row sum is non-negative}, $C_{11} + C_{12}\ge0$: if both strips are at \SI{1}{V}, each carries a
+non-negative charge. The row sum is the capacitance from that conductor to ground, and the matrix is diagonally
+dominant, $C_{ii}\ge\abs{C_{ij}}$.
+
+These rules lead to the capacitor network of \cref{fig:qs-twostrips}b, which circuit simulators use. A capacitor
+$C_{11} + C_{12}$ connects strip 1 to ground, another $C_{22} + C_{21}$ connects strip 2 to ground, and a
+\emph{mutual capacitance} $-C_{12}$ connects the two strips. One can check that this network gives back
+\cref{eq:qs-Cmatrix}: the charge on strip 1 is $(C_{11}+C_{12})V_1 + (-C_{12})(V_1 - V_2) = C_{11}V_1 + C_{12}V_2$.
+The two descriptions carry the same information; in this book $\Mat C$ always means the Maxwell matrix.
+
+With the dielectric, the conductance becomes a matrix $\Mat G = -\omega\Imag\Mat C_c$ in the same way as before. The
+inductance becomes a matrix too, and the dictionary of the previous section carries over entry by entry:
+\begin{equation}
+  \Mat L = \mu_0\varepsilon_0\,\Mat C_0^{-1},
+  \label{eq:qs-Lmatrix}
+\end{equation}
+the inverse of the air-filled capacitance matrix. Inverting a matrix with negative off-diagonal entries gives a
+matrix with positive off-diagonal entries: $L_{12} > 0$, the flux linking strip 2 when a current flows in strip 1
+(and returns in the ground) has the same sign as the strip's own flux.
+
+\subsection{Coupled lines: even and odd modes}
+
+With two signal conductors, the telegrapher equations become equations for vectors $\vec V = (V_1, V_2)$ and
+$\vec I = (I_1, I_2)$, with the matrices in place of the scalars. Without losses,
+\[
+  -\frac{\dd\vec V}{\dd z} = \jj\omega\Mat L\,\vec I, \qquad -\frac{\dd\vec I}{\dd z} = \jj\omega\Mat C\,\vec V .
+\]
+In general the two lines are coupled: a voltage on one drives a current on the other. But for two \emph{identical}
+strips, the pair is symmetric under the mirror that exchanges them, and both matrices have the form
+\[
+  \Mat C = \begin{pmatrix} C_{11} & C_{12}\\ C_{12} & C_{11}\end{pmatrix}, \qquad
+  \Mat L = \begin{pmatrix} L_{11} & L_{12}\\ L_{12} & L_{11}\end{pmatrix}.
+\]
+Any matrix of this form has the same two eigenvectors, $(1,1)$ and $(1,-1)$, with eigenvalues $C_{11} + C_{12}$ and
+$C_{11} - C_{12}$. One checks it directly: $\Mat C(1,1)^\T = (C_{11}+C_{12})(1,1)^\T$ and
+$\Mat C(1,-1)^\T = (C_{11}-C_{12})(1,-1)^\T$.
+
+This means that two special excitations travel without coupling. In the \emph{even mode}, both strips carry the same
+voltage and the same current, $V_1 = V_2$, $I_1 = I_2$. The matrices act on it as the numbers
+\[
+  C_e = C_{11} + C_{12}, \qquad L_e = L_{11} + L_{12} .
+\]
+In the \emph{odd mode}, the strips carry opposite voltages and currents, $V_1 = -V_2$, $I_1 = -I_2$, and the matrices
+act as
+\[
+  C_o = C_{11} - C_{12}, \qquad L_o = L_{11} - L_{12} .
+\]
+Each mode is therefore a single line, with its own impedance and speed, given by the single-line formulas:
+\begin{equation}
+  Z_e = \sqrt{\frac{L_e}{C_e}} = \frac{1}{c_0\sqrt{C_eC_{0e}}}, \qquad
+  Z_o = \sqrt{\frac{L_o}{C_o}} = \frac{1}{c_0\sqrt{C_oC_{0o}}}, \qquad
+  \varepsilon_{\mathrm{eff},e} = \frac{C_e}{C_{0e}},\quad \varepsilon_{\mathrm{eff},o} = \frac{C_o}{C_{0o}},
+  \label{eq:qs-Zeo}
+\end{equation}
+where $C_{0e} = C_{0,11} + C_{0,12}$ and $C_{0o} = C_{0,11} - C_{0,12}$ come from the air-filled matrix, and we used
+$L_e = 1/(c_0^2C_{0e})$, $L_o = 1/(c_0^2C_{0o})$, which follow from \cref{eq:qs-Lmatrix} because inverting a matrix
+inverts its eigenvalues.
+
+\Cref{fig:qs-coupled} shows the two field patterns. In the even mode, no field line crosses the symmetry plane: the
+plane acts as a \emph{magnetic wall}. Each strip sees less capacitance than alone, because its neighbour, at the same
+voltage, takes away the field lines that would have ended on it: $C_e = C_{11} - \abs{C_{12}}$. In the odd mode, the
+symmetry plane is at zero potential, an \emph{electric wall}, and field lines go from one strip to the other across
+the gap. Each strip sees more capacitance than in the even mode, $C_o = C_{11} + \abs{C_{12}}$, so $Z_o < Z_e$.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.48\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=0.8]
+      \fill[substrate] (-3,0) rectangle (3,1);
+      \draw[line width=1.4pt, conductor] (-3,0) -- (3,0);
+      \foreach \x in {-1,1} {
+        \foreach \dx in {-0.45,0,0.45} \draw[sblue, -{Stealth[length=1.2mm]}] (\x+\dx,1) -- (\x+\dx,0.08);
+        \draw[sblue, -{Stealth[length=1.2mm]}] (\x+0.6*\x,1.06) .. controls (\x+1.3*\x,1.3) .. (\x+1.6*\x,0.08);
+      }
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-1,1.12) .. controls (-1,2.2) and (-2.6,2.2) .. (-2.9,0.08);
+      \draw[sblue, -{Stealth[length=1.2mm]}] (1,1.12) .. controls (1,2.2) and (2.6,2.2) .. (2.9,0.08);
+      \fill[conductor] (-1.6,1) rectangle (-0.4,1.12);
+      \fill[conductor] (0.4,1) rectangle (1.6,1.12);
+      \node[font=\scriptsize] at (-1.2,2.45) {$+V$};
+      \node[font=\scriptsize] at (1.2,2.45) {$+V$};
+      \draw[sgray, dash dot] (0,-0.2) -- (0,2.6);
+      \node[font=\scriptsize, sgray] at (0,2.85) {magnetic wall};
+    \end{tikzpicture}
+    \caption{Even mode, $(1,1)$.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.48\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=0.8]
+      \fill[substrate] (-3,0) rectangle (3,1);
+      \draw[line width=1.4pt, conductor] (-3,0) -- (3,0);
+      \foreach \dx in {-0.45,0,0.45} {
+        \draw[sblue, -{Stealth[length=1.2mm]}] (-1+\dx,1) -- (-1+\dx,0.08);
+        \draw[sblue, {Stealth[length=1.2mm]}-] (1+\dx,1) -- (1+\dx,0.08);
+      }
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-0.4,1.06) -- (0.4,1.06);
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-0.7,1.12) .. controls (-0.5,1.9) and (0.5,1.9) .. (0.7,1.12);
+      \draw[sblue, -{Stealth[length=1.2mm]}] (-1.1,1.12) .. controls (-0.9,2.6) and (0.9,2.6) .. (1.1,1.12);
+      \fill[conductor] (-1.6,1) rectangle (-0.4,1.12);
+      \fill[conductor] (0.4,1) rectangle (1.6,1.12);
+      \node[font=\scriptsize, fill=white, inner sep=0.8pt] at (-2.1,1.45) {$+V$};
+      \node[font=\scriptsize, fill=white, inner sep=0.8pt] at (2.1,1.45) {$-V$};
+      \draw[sgray, dash dot] (0,-0.2) -- (0,0.95);
+      \node[font=\scriptsize, sgray] at (0,2.85) {electric wall};
+    \end{tikzpicture}
+    \caption{Odd mode, $(1,-1)$.}
+  \end{subfigure}
+  \caption{The two modes of a symmetric coupled microstrip pair (field lines sketched, not computed). (a) Even mode:
+    equal voltages; no field crosses the symmetry plane, which acts as a magnetic wall. (b) Odd mode: opposite
+    voltages; the symmetry plane is at zero potential (an electric wall), and part of the field goes from strip to
+    strip through the air above the gap, so $\varepsilon_{\mathrm{eff},o} < \varepsilon_{\mathrm{eff},e}$.}
+  \label{fig:qs-coupled}
+\end{figure}
+
+The two modes also travel at different speeds. The odd mode stores a larger share of its energy in the air above the
+gap, so $\varepsilon_{\mathrm{eff},o} < \varepsilon_{\mathrm{eff},e}$ and the odd mode is faster. In a homogeneous
+medium the two speeds would be equal.
+
+\subsection{Differential and common-mode impedance}
+
+A differential driver applies $+V$ to strip 1 and $-V$ to strip 2 and sends $+I$ out on strip 1 and back on strip 2:
+it launches the odd mode. The receiver sees the voltage \emph{between} the strips, $V_1 - V_2 = 2V$, for the current
+$I$. Since each strip, in the odd mode, has $V/I = Z_o$, the \emph{differential impedance} is
+\begin{equation}
+  Z_{\mathrm{diff}} = \frac{2V}{I} = 2Z_o .
+  \label{eq:qs-Zdiff}
+\end{equation}
+Conversely, a disturbance that pushes both strips together against the ground (for example, noise on the ground)
+launches the even mode. Both strips are at $V$, and the total current is $2I$, so the \emph{common-mode impedance}
+is $Z_{\mathrm{comm}} = V/(2I) = Z_e/2$. A differential pair is usually designed for $Z_{\mathrm{diff}} =
+\SI{100}{\ohm}$.
+
+\begin{example}[A coupled pair on FR-4]\label{ex:qs-coupled}
+  Two strips of width $w = h = \SI{0.5}{mm}$ with an edge-to-edge gap $s = h$ lie on the FR-4 substrate of
+  \cref{ex:qs-hj}. Coupled lines have no closed form as simple as Hammerstad--Jensen, so we take the capacitance
+  matrices from the finite element solver of \cref{ch:fem-static} (check 2, \num{66340} nodes):
+  \[
+    \Mat C = \begin{pmatrix} 84.80 & -8.66\\ -8.66 & 84.80\end{pmatrix}\si{pF/m}, \qquad
+    \Mat C_0 = \begin{pmatrix} 27.43 & -4.98\\ -4.98 & 27.43\end{pmatrix}\si{pF/m}.
+  \]
+  \emph{Sign rules.} The matrix is symmetric, its off-diagonal entry is negative, and $84.80 > 8.66$: it is
+  diagonally dominant. In the network picture, each strip has $84.80 - 8.66 = \SI{76.14}{pF/m}$ to ground and the
+  mutual capacitance is \SI{8.66}{pF/m}.
+
+  \emph{Inductance.} Inverting $\Mat C_0$ and multiplying by $\mu_0\varepsilon_0$ gives
+  $\Mat L = \bigl(\begin{smallmatrix}419.5 & 76.1\\ 76.1 & 419.5\end{smallmatrix}\bigr)\,\si{nH/m}$, with a positive
+  off-diagonal entry, as expected.
+
+  \emph{Modes.} $C_e = 84.80 - 8.66 = \SI{76.14}{pF/m}$ and $C_{0e} = 27.43 - 4.98 = \SI{22.45}{pF/m}$, so
+  $Z_e = 1/(c_0\sqrt{76.14\times22.45}\times10^{-12}) = \SI{80.7}{\ohm}$ and $\varepsilon_{\mathrm{eff},e} = 3.39$.
+  Similarly $C_o = \SI{93.46}{pF/m}$, $C_{0o} = \SI{32.41}{pF/m}$, $Z_o = \SI{60.6}{\ohm}$,
+  $\varepsilon_{\mathrm{eff},o} = 2.88$. The single strip of the same width has $Z_0 = \SI{71.0}{\ohm}$, in between.
+
+  \emph{Pair impedances.} $Z_{\mathrm{diff}} = 2\times60.6 = \SI{121}{\ohm}$ and $Z_{\mathrm{comm}} = 80.7/2 =
+  \SI{40.3}{\ohm}$. For a \SI{100}{\ohm} pair the strips must be brought closer together, which increases the
+  coupling and lowers $Z_o$: \cref{fig:qs-coupled-sweep} shows that a gap $s\approx0.37h$ is needed at this width.
+\end{example}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=18mm}, width=0.46\linewidth,
+        height=0.36\linewidth, xmode=log, grid=major, xlabel={gap $s/h$}, xmin=0.17, xmax=6,
+        fixed log x, xtick={0.2,0.5,1,2,5}, legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[ylabel={impedance [\si{\ohm}]}, ymin=30, ymax=215, legend pos=north west, legend columns=2,
+          title={\footnotesize (a) mode impedances}]
+        \addplot[sred, mark=square*, mark size=1.5pt, thick] table[x=s, y=Ze] {../figures/data/ch03_coupled.dat};
+        \addlegendentry{$Z_e$}
+        \addplot[sblue, mark=*, mark size=1.5pt, thick] table[x=s, y=Zo] {../figures/data/ch03_coupled.dat};
+        \addlegendentry{$Z_o$}
+        \addplot[sgreen, mark=triangle*, mark size=1.8pt, thick] table[x=s, y=Zdiff] {../figures/data/ch03_coupled.dat};
+        \addlegendentry{$Z_{\mathrm{diff}} = 2Z_o$}
+        \addplot[sgray, dashed] table[x=s, y=Zsingle] {../figures/data/ch03_coupled.dat};
+        \addlegendentry{single line}
+        \addplot[sgray, dotted] coordinates {(0.17,100) (6,100)};
+      \nextgroupplot[ylabel={coupling coefficient}, ymode=log, ymin=3e-3, ymax=0.6, legend pos=south west,
+          title={\footnotesize (b) $k_L = L_{12}/L_{11}$, $k_C = -C_{12}/C_{11}$}]
+        \addplot[sorange, mark=diamond*, mark size=1.8pt, thick] table[x=s, y=kL] {../figures/data/ch03_coupled.dat};
+        \addlegendentry{$k_L$}
+        \addplot[sblue, mark=*, mark size=1.5pt, thick] table[x=s, y=kC] {../figures/data/ch03_coupled.dat};
+        \addlegendentry{$k_C$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Symmetric coupled microstrip pair ($w = h = \SI{0.5}{mm}$, $\epsr = 4.4$, zero thickness) against the gap,
+    computed with the finite element solver of \cref{ch:fem-static}. (a) Even, odd and differential impedances;
+    dashed: the single line (\SI{71.0}{\ohm}); dotted: \SI{100}{\ohm}, reached at $s\approx0.37h$. As the gap grows,
+    $Z_e$ and $Z_o$ both tend to the single-line value. (b) Inductive and capacitive coupling coefficients; they
+    would be equal in a homogeneous medium. Data: \code{book/scripts/ch03\_coupled.py}.}
+  \label{fig:qs-coupled-sweep}
+\end{figure}
+
+The coupling coefficients of \cref{fig:qs-coupled-sweep}b measure how strongly each line drives the other:
+$k_C = -C_{12}/C_{11}$ through the electric field and $k_L = L_{12}/L_{11}$ through the magnetic field. In the example,
+$k_C = 8.66/84.80 = 0.10$ and $k_L = 76.1/419.5 = 0.18$. In a homogeneous medium the two would be equal (the
+matrices would satisfy $\Mat L\Mat C = \mu_0\varepsilon\,\mathbf{I}$). In a microstrip $k_L > k_C$, because part of the
+electric coupling goes through air while the magnetic coupling does not see the dielectric at all. The difference is
+the source of \emph{far-end crosstalk}, the noise that a signal on one line induces at the far end of its neighbour
+\parencite[ch.~9]{Paul2008}.
+
+\subsection{Any number of conductors}
+
+Nothing in this section depended on there being two conductors. With $N$ signal conductors and a ground, $N$
+experiments (conductor $j$ at \SI{1}{V}, all others grounded) give the $N$ columns of the $N\times N$ Maxwell matrix
+$\Mat C$, and the four sign rules still hold. $\Mat G = -\omega\Imag\Mat C_c$ comes from the same experiments with
+the complex permittivity, and $\Mat L = \mu_0\varepsilon_0\Mat C_0^{-1}$ from the experiments without dielectric. Two
+things change. Without a mirror symmetry the modes are no longer $(1,1)$ and $(1,-1)$: they are the eigenvectors of
+$\Mat L\Mat C$, which the code computes from the same matrices \parencite[ch.~7]{Paul2008}. And the modal voltages and
+currents are then related by different transformations, a complication that Chapter~6 treats with the port modes.
+
+\begin{insummary}
+With several conductors, $C_{ij}$ is the charge on conductor $i$ when conductor $j$ is at \SI{1}{V} and all others are
+grounded. $\Mat C$ is symmetric, positive on the diagonal, negative off it, and diagonally dominant; $\Mat L =
+\mu_0\varepsilon_0\Mat C_0^{-1}$. A symmetric pair has an even mode ($C_{11}+C_{12}$) and an odd mode ($C_{11}-C_{12}$),
+each a single line; the differential impedance is $2Z_o$ and the common-mode impedance $Z_e/2$.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item A cross-section much smaller than the wavelength, $\kappa = kd\ll1$, carries the fields of 2D electrostatics
+    and magnetostatics, with relative error $\Order(\kappa^2)$; for \SI{0.5}{mm} of FR-4 about $1\%$ at \SI{10}{GHz}.
+  \item One homogeneous dielectric gives an exact TEM wave with $LC = \mu_0\varepsilon$; two dielectrics give a
+    quasi-TEM wave whose speed is $c_0/\sqrt{\epseff}$, $\epseff = C/C_0$.
+  \item By hand: plates $C = \varepsilon w/d$, $L = \mu_0d/w$; coax $C = 2\pi\varepsilon/\ln(b/a)$,
+    $L = (\mu_0/2\pi)\ln(b/a)$, $Z_0\approx(\SI{60}{\ohm}/\sqrt{\epsr})\ln(b/a)$.
+  \item The Hammerstad--Jensen formulas give the microstrip's $Z_0$ and $\epseff$ to $0.01$--$0.2\%$; on
+    \SI{0.5}{mm} of FR-4 a \SI{50}{\ohm} strip has $w/h = 1.91$ and $\epseff = 3.33$.
+  \item Loss: $\varepsilon_c = \varepsilon_0\epsr(1-\jj\tand)$, $C = \Real C_c$, $G = -\omega\Imag C_c$; in a microstrip
+    $G = \omega Cq\tand$, with $q$ the fraction of electric energy in the substrate.
+  \item $L = \mu_0\varepsilon_0C_0^{-1}$ because the magnetostatic problem is electrostatics in vacuum in disguise.
+  \item $C_{ij}$: charge on $i$ with $j$ at \SI{1}{V}, others grounded; $\Mat C$ symmetric, $C_{ij}\le0$, diagonally
+    dominant. Symmetric pairs: $C_{e,o} = C_{11}\pm C_{12}$, $Z_{\mathrm{diff}} = 2Z_o$, $Z_{\mathrm{comm}} = Z_e/2$.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+\textcite{Pozar2012} gives the engineering view of transmission lines: the parallel-plate and coaxial lines worked
+by hand, the microstrip design formulas, and the dielectric attenuation, at a level close to this chapter.
+\textcite{Collin2001} derives the quasi-TEM nature of inhomogeneous lines carefully, including the low-frequency
+expansion that our order-of-magnitude argument summarises. \textcite{Paul2008} is the reference for multiconductor
+lines: the capacitance and inductance matrices and their properties, modal decomposition and crosstalk, all with
+signal-integrity applications in mind. The microstrip closed forms are those of \textcite{HammerstadJensen1980},
+which refine the conformal-mapping analysis of \textcite{Wheeler1965}; their frequency-dependent extension used in
+\cref{fig:qs-kappa} is \textcite{KirschningJansen1982}.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[Parallel plates]
+  Two plates \SI{3}{mm} wide are \SI{0.2}{mm} apart, with $\epsr = 3.5$ between them. Compute $C$, $L$, $Z_0$ and the
+  delay per metre, ignoring fringing. Which plate width would give \SI{25}{\ohm}?
+  \answer{$C = \SI{465}{pF/m}$, $L = \SI{83.8}{nH/m}$, $Z_0 = \SI{13.4}{\ohm}$, \SI{6.24}{ns/m}; $w = \SI{1.61}{mm}$
+    (but then $w/d = 8$ and fringing starts to matter).}
+\end{exercise}
+
+\begin{exercise}[Coax by hand]
+  Derive $C = 2\pi\varepsilon/\ln(b/a)$ from Gauss's law alone, without solving for $\phi$ (assume a charge $Q$ per
+  unit length on the inner conductor, find $E(r)$, integrate to get $V$). Then find the ratio $b/a$ that gives
+  \SI{50}{\ohm} in air and with polyethylene ($\epsr = 2.25$).
+  \answer{$b/a = \exp(Z_0\sqrt{\epsr}\,2\pi/\eta_0)$: $2.30$ in air, $3.49$ with polyethylene.}
+\end{exercise}
+
+\begin{exercise}[Hammerstad--Jensen by hand]
+  For a microstrip on $h = \SI{0.25}{mm}$ of a laminate with $\epsr = 3.0$ and $w = \SI{0.5}{mm}$, compute $Z_{01}$,
+  $\epseff$, $Z_0$ and $C$. Compare $\epseff$ with the two limits $(\epsr+1)/2$ and $\epsr$.
+  \hint{$u = 2$, so $Z_{01}$ is the same as in \cref{ex:qs-hj}; only $b(\epsr)$ changes.}
+  \answer{$Z_{01} = \SI{89.0}{\ohm}$, $b(3) = 0.533$, $\epseff = 2.38$, $Z_0 = \SI{57.7}{\ohm}$,
+    $C = \SI{89.3}{pF/m}$; $\epseff$ lies between $2$ and $3$.}
+\end{exercise}
+
+\begin{exercise}[Filling factor of a layered capacitor]
+  In the two-layer parallel-plate capacitor of \cref{eq:qs-series}, let only layer 1 be lossy. Show from
+  \cref{eq:qs-series}, to first order in $\tand_1$, that $\tand_{\mathrm{eff}} = q\tand_1$ with
+  $q = (d_1/\varepsilon_1)/(d_1/\varepsilon_1 + d_2/\varepsilon_2)$, and check that $q$ is the fraction of the
+  electric energy stored in layer 1, as \cref{eq:qs-filling} predicts.
+  \hint{The energy per unit area in layer $k$ is $\tfrac12 D^2d_k/\varepsilon_k$.}
+\end{exercise}
+
+\begin{exercise}[Why the homogeneous line is TEM]
+  Show that for one homogeneous dielectric the choice $\tilde\Hv_t = \sqrt{\epsr}\,\zh\times\Ev_t$ makes both brackets
+  of \cref{eq:qs-s2,eq:qs-s4} vanish. Then show that, for the coax, it gives the magnetic field $H = I/(2\pi r)$ with
+  $V/I = Z_0$ of \cref{eq:qs-Z0coax}.
+\end{exercise}
+
+\begin{exercise}[Even and odd modes]
+  Show that the eigenvalues of $\bigl(\begin{smallmatrix} a & b\\ b & a\end{smallmatrix}\bigr)^{-1}$ are $1/(a\pm b)$
+  with eigenvectors $(1,\pm1)$, and deduce $L_e = 1/(c_0^2C_{0e})$. With the matrices of \cref{ex:qs-coupled}, check
+  $L_e = L_{11} + L_{12}$ numerically and compute the common-mode impedance.
+  \answer{$L_e = \SI{495.6}{nH/m}$ both ways; $Z_{\mathrm{comm}} = \SI{40.3}{\ohm}$.}
+\end{exercise}

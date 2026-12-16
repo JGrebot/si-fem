@@ -1,0 +1,17 @@
+docs/
+__pycache__/
+*.pyc
+/out/
+/runs/
+book/*.aux
+book/*.log
+book/*.out
+book/*.toc
+book/*.fls
+book/*.fdb_latexmk
+book/*.bbl
+book/*.blg
+book/*.synctex.gz
+book/*.bcf
+book/*.run.xml
+book/build/

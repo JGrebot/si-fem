@@ -1,0 +1,37 @@
+3D graded 0.566 mm at 20 GHz: S11 -32.49 dB, S12 -3.113, S14 -2.998, S13 -20.12, S22 -20.14 dB, dphi 89.71 deg; |Te| 0.9974 |To| 0.9923, phase(Te)-phase(To) -90.76 deg
+2D PEC reference crossing 19.8857413 GHz +- 324 Hz
+3D uniform: errors (MHz) +82.83, +67.63, +60.4, +43.46; pairwise orders 0.59, 0.33, 0.95
+3D graded: errors (MHz) +38.56, +13.63, +17.36, +12.39; pairwise orders 3.00, -0.70, 0.97
+2D P1 ungraded: errors (MHz) +333, +201.3, +119.4, +74.56, +44.79, +26.9, +16.51; pairwise orders 1.45, 1.51, 1.36, 1.47, 1.47, 1.40
+2D P2 ungraded: errors (MHz) +38.06, +25.15, +16.24, +10.96; pairwise orders 1.20, 1.26, 1.13
+2D P2 graded: errors (MHz) +5.652, +0.9087, +0.1534, +0.03322, +0.006857, +0.001622; pairwise orders 5.27, 5.14, 4.43, 4.54, 4.18
+2D P3 graded: errors (MHz) +0.9272, +0.06509, +0.004705, +0.0002952, +1.851e-05; pairwise orders 7.66, 7.58, 8.02, 7.96
+cut-off TE10 (full WR42 10.668 x 4.318 mm): 14.05 GHz
+cut-off TE20 (full WR42 10.668 x 4.318 mm): 28.10 GHz
+cut-off TE01 (full WR42 10.668 x 4.318 mm): 34.71 GHz
+cut-off TE11 (full WR42 10.668 x 4.318 mm): 37.45 GHz
+cut-off TE30 (full WR42 10.668 x 4.318 mm): 42.15 GHz
+20 GHz: k0 419.17 rad/m, beta 298.29 rad/m, lambda0 14.99 mm, lambda_g 21.06 mm
+TE20 decay at 20 GHz: 413.7 Np/m, 1/e length 2.42 mm, over 470 mil (11.94 mm) factor 0.0072
+wide guide of width 21.34 mm: beta(TE10) 392.5, beta(TE20) 298.3 rad/m; length for a 90 deg even-odd phase difference 16.68 mm
+slot length 612 mil = 15.54 mm; septum thickness 106 mil = 2.69 mm; half height 85 mil = 2.159 mm
+aluminium at 20 GHz: delta 0.577 um, R_s 0.0456 ohm, |Z_s|/eta0 1.71e-04
+Pozar alpha_c Al WR42 20 GHz: 0.0551 Np/m = 0.479 dB/m; over 64 mm 0.0306 dB
+HFSS tolerance: |S| 0.7006, d(|S12|-|S14|)/df 0.00976 per 100 MHz; dS = 0.005 -> 51.2 MHz (one entry), 102.5 MHz (both); in dB 0.0618 dB
+check 12 own slopes: crossing 54.5 / 109.1 MHz, |dS11/df| 0.1140 per GHz -> S11 minimum 43.9 MHz
+check 17 (lossy 2D slopes): crossing 56.2 / 112.4 MHz; dB per entry 0.0620
+  HFSS vs 2D lossy: f_cross (GHz): diff -5.66744e+07, HFSS unc 56192721.086534195
+  HFSS vs 2D lossy: level at crossing (dB): diff 0.00146208, HFSS unc 0.06197502710773344
+  HFSS vs 2D lossy: |S11| min f (GHz), x=-944 end: diff -3.40829e+07, HFSS unc 43396137.1059446
+  HFSS vs 2D lossy: |S22| min f (GHz), x=1562 end: diff -1.14e+09, HFSS unc nan
+wall loss 0.566 mm lossy: 0.842 %, 0.835 %, 0.842 %, 0.835 % -> 0.0367 dB, 0.0364 dB, 0.0367 dB, 0.0364 dB
+wall loss 0.566 mm pert: 0.820 %, 0.813 %, 0.819 %, 0.813 % -> 0.0357 dB, 0.0355 dB, 0.0357 dB, 0.0355 dB
+superposition phi 90: P = 1.97967, 0.01136, 0.00010, 0.00886 W (of 2 W)
+superposition phi 45: P = 1.69288, 0.00788, 0.29312, 0.00612 W (of 2 W)
+superposition phi 0: P = 0.99428, 0.00570, 0.99429, 0.00573 W (of 2 W)
+superposition phi -90: P = 0.00010, 0.00884, 1.97966, 0.01140 W (of 2 W)
+ideal hybrid phi 90: P1 = 2.0000 W, P3 = 0.0000 W
+ideal hybrid phi 45: P1 = 1.7071 W, P3 = 0.2929 W
+ideal hybrid phi 0: P1 = 1.0000 W, P3 = 1.0000 W
+ideal hybrid phi -90: P1 = 0.0000 W, P3 = 2.0000 W
+first 3D uniform result 19.929 GHz vs HFSS 19.94: 1.08e+07 Hz; HFSS - reference(Al) 5.667e+07 Hz

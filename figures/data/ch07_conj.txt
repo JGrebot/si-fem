@@ -1,0 +1,10 @@
+sign-flip experiment, slab eps 4, 20 GHz, h = 0.6 mm (14113 edges)
+max |Im u| / max |u| (port vectors real for lossless modes) = 0.00e+00
+correct sign: |S11 - exact| = 1.053e-02  |S21 - exact| = 1.054e-02
+correct sign: unitarity 5.00e-15  reciprocity 2.84e-15
+flipped sign: unitarity 5.00e-15  reciprocity 2.84e-15
+flipped sign: max |S_flip - conj(S)| = 0.00e+00
+flipped sign: |S11 - exact| = 8.546e-01  |S21 - exact| = 1.137e+00
+exact S11 = 0.44883+0.43253j  S21 = -0.54262+0.56306j
+FEM   S11 = 0.44727+0.42212j  S21 = -0.54117+0.57350j
+flip  S11 = 0.44727-0.42212j  S21 = -0.54117-0.57350j

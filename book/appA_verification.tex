@@ -1,0 +1,275 @@
+% Appendix A: verification summary of the whole project. Numbers: RESULTS.md (table and notes), VERIFICATION.md.
+\chapter{Verification summary}
+\label{app:verification}
+
+Every result of this book comes with a scripted check against an exact or independent reference. This appendix
+collects the 21 checks in one place: what each one tests, against what, how well, and which of its sub-checks failed.
+It then tells, milestone by milestone, the story of the failures, because they taught more than the passes. The
+last section explains how to rerun everything.
+
+\section{How the checks are organised}
+\label{sec:va-rules}
+
+Each check is one script in the directory \code{checks/} of the repository, \code{check\_01\_coax.py} to
+\code{check\_21\_si\_metrics.py}. A script builds its own problems, runs the solvers, and prints one line per sub-check
+with the computed value, the reference, the error, the target and the verdict \code{PASS} or \code{FAIL}; it also writes
+its numbers to \code{out/check\_NN.json}. The numbers quoted in the chapters and below are copied from these outputs,
+through the log \code{RESULTS.md}. Five rules govern the checks.
+
+\emph{References are exact or independent.} A check compares with an exact solution (the coax, the round wire, the
+empty waveguide), a closed form whose accuracy is known (Hammerstad--Jensen, the low-loss attenuation), or an independent
+solver (scikit-rf, our own two-dimensional reference for the combiner). Where the reference is itself approximate, as
+for Hammerstad--Jensen or HFSS, its own accuracy is stated next to the comparison.
+
+\emph{Targets are written before the first run and never loosened.} When a target was changed after a run, the
+change made it stricter, and the script's docstring says so.
+
+\emph{Failures stay.} A failing sub-check is kept and printed, with its diagnosis: a limit of the method, of the mesh,
+of the reference, or of the target.
+
+\emph{Consistency is not verification.} Some sub-checks hold by construction, for example a normalisation that the code
+enforces; they are printed as \code{CONSISTENCY} and not counted as evidence of accuracy.
+
+\emph{Phases are tested.} A sign error in the waveport term of the three-dimensional solver returns exactly
+$\overline{\Mat S}$, which is still unitary, reciprocal and passive; only checks that compare complex values (6, 8, 12)
+can detect it, and they do.
+
+\Cref{tab:va-summary1,tab:va-summary2} list all checks. ``Result'' is the representative error at the finest
+level; the chapter in the last column gives the details.
+
+\begin{table}[!htb]
+  \centering
+  \caption{The checks, part 1 (milestones M1 to M3 and the start of M3b). Errors are relative unless a unit is given.}
+  \label{tab:va-summary1}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4mm}>{\raggedright\arraybackslash}p{27mm}
+      >{\raggedright\arraybackslash}p{25mm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{22mm}
+      >{\raggedright\arraybackslash}p{11mm}@{}}
+    \toprule
+    \# & What & Reference & Result & Target & Status\\
+    \midrule
+    1 & Coax $C$, $L$, $G$, $Z_0$; layered lossy coax & exact formulas; exact series and parallel layering &
+      $C$ (FEM part) $2.3\times10^{-5}$, order 1.99--2.02; layered $C$, $G$, $L$ $\le4.1\times10^{-8}$ &
+      $10^{-3}$, order $\ge1.8$ & PASS (18), Ch.~4\\
+    2 & Microstrip $Z_0$, $\epseff$, $w/h = 0.5, 1, 2$ & Hammerstad--Jensen & $Z_0$(air) $\le3\times10^{-6}$; $\epseff$
+      $\le8.2\times10^{-4}$; $Z_0$ $\le4.1\times10^{-4}$ & the formulas' accuracy & PASS, Ch.~4\\
+    3 & Round-wire $R(f)$, $L_{\mathrm{int}}(f)$, DC to $a/\delta = 20$ & exact Bessel solution & $R$ $2.3\times10^{-4}$,
+      $L_{\mathrm{int}}$ $3.2\times10^{-4}$; orders 1.95, 1.97 & $10^{-2}$ & PASS, Ch.~5\\
+    4 & Skin-effect limits; power identity & DC formulas; $\sqrt f$ slope & DC $R$ $1.6\times10^{-6}$; slope 0.4914 (exact
+      0.4910); identity $3.7\times10^{-12}$ & $10^{-3}$; $0.5\pm0.02$; $10^{-10}$ & PASS, Ch.~5\\
+    5 & Port modes: WR42, coax, lossy, slab-loaded, orthogonality & exact cut-offs, exact LSM$_{10}$ root & worst
+      $3.3\times10^{-5}$, order 2; lossy $\beta$ $1.5\times10^{-6}$; LSM$_{10}$ $1.3\times10^{-6}$ & $10^{-3}$, order
+      $\ge1.8$ & PASS (36), Ch.~6\\
+    6 & Empty WR42 in 3D, complex $S_{21}$ & $\ee^{-\jj\beta L}$ & $\abs{\Delta S_{21}}$ $8.1\times10^{-3}$, orders
+      3.2, 2.3, 2.3 & $10^{-2}$, decreasing & PASS, Ch.~7\\
+    7 & Energy conservation and reciprocity, asymmetric devices & $\Mat S^H\Mat S = \Mat 1$, $\Mat S = \Mat S^\T$ &
+      $2.7\times10^{-14}$, $8.7\times10^{-15}$ & $10^{-6}$ & PASS, Ch.~7\\
+    8 & Dielectric slab in WR42; half models; lossy slab & exact single-mode formula & $S_{11}$ $6.9\times10^{-3}$,
+      $S_{21}$ $8.7\times10^{-3}$; lossy $8.2\times10^{-3}$ & $10^{-2}$ & PASS, Ch.~7\\
+    9 & Microstrip, 3D FEM against line models & static RLGC line; full-wave line & full-wave \SI{0.0019}{dB};
+      static \SI{0.155}{dB}; $S_{11}$ $1.03\times10^{-2}$; phase \ang{1.09} & \SI{0.1}{dB}; \SI{0.02}{dB};
+      $10^{-2}$; \ang{1} & 5 of 10, Ch.~9\\
+    10 & Passivity of the microstrip $\Mat S$ & $\sigma_{\max}\le1$; exact energy identity & $\sigma_{\max} - 1 =
+      -6\times10^{-4}$; identity $1.5\times10^{-12}$ & $10^{-6}$ & PASS (6), Ch.~9\\
+    11 & Combiner, PEC: unitarity, reciprocity & $\Mat S^H\Mat S = \Mat 1$, $\Mat S = \Mat S^\T$ & $1.3\times10^{-14}$,
+      $8.6\times10^{-15}$ & $10^{-6}$ & PASS, Ch.~8\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{table}[!htb]
+  \centering
+  \caption{The checks, part 2 (combiner, second-order elements, line model and channel).}
+  \label{tab:va-summary2}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4mm}>{\raggedright\arraybackslash}p{27mm}
+      >{\raggedright\arraybackslash}p{25mm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{22mm}
+      >{\raggedright\arraybackslash}p{11mm}@{}}
+    \toprule
+    \# & What & Reference & Result & Target & Status\\
+    \midrule
+    12 & Combiner hybrid behaviour, corner-graded meshes & 2D reference (check 17); HFSS & crossing $+\SI{12.4}{MHz}$
+      ($6.2\times10^{-4}$), level \SI{0.0011}{dB}, phase \ang{0.033}; HFSS $-0.21\,\%$ & $10^{-3}$, \SI{0.01}{dB},
+      \ang{0.5}; HFSS $0.5\,\%$ & 16 of 19, Ch.~8\\
+    13 & Combiner with aluminium walls (the HFSS model) & perturbation; 2D reference; HFSS & wall loss $3.9\,\%$;
+      crossing \SI{19.8957}{GHz} ($6.2\times10^{-4}$ from reference); level \SI{-3.0893}{dB} & $10\,\%$; HFSS tolerance;
+      \SI{0.01}{dB} & PASS (12), Ch.~8\\
+    14 & Transmission-line model & closed forms, exact identities, scikit-rf & identities $3.5\times10^{-14}$; low-loss
+      error $=(a - b)^2/8$ to $4.5\times10^{-5}$, order 2.000 & $10^{-12}$; $1\,\%$ & PASS (21), Ch.~2\\
+    15 & Time-domain channel, eye & PRBS theory, Parseval, RC low-pass, ideal delay, peak distortion & RC energy
+      $2.7\times10^{-11}$; step $2.03\times10^{-3}$ (as predicted, order 1.000); delay \SI{2.7e-13}{V} & $10^{-8}$;
+      $3\times10^{-3}$; \SI{1e-9}{V} & PASS (17), Ch.~9\\
+    16 & Surface-impedance walls, lossy WR42, Cu and Al & Pozar's TE$_{10}$ attenuation; perturbation & $\alpha$
+      $1.34\,\%$ (order 2.2); perturbation $1.1\,\%$; identity $1.3\times10^{-11}$ & $2\,\%$, decreasing; $10\,\%$ &
+      PASS, Ch.~7\\
+    17 & Combiner, independent 2D H-plane reference & exact 2D reduction; own self-tests & crossing
+      \SI{19.8857413}{GHz} $\pm\SI{0.3}{kHz}$; self-tests $\le2.6\times10^{-4}$ & $<\SI{1}{MHz}$; 3D error monotone &
+      PASS, Ch.~8\\
+    18 & Second-order N\'ed\'elec elements in 3D & element identities; exact guides & elements $3\times10^{-13}$; WR42
+      $1.2\times10^{-4}$ but order 2.26; nested meshes 4.30; Cu $\alpha$ $0.026\,\%$ & $10^{-12}$; $10^{-3}$, order
+      $\ge3$; $0.5\,\%$ & 11 of 13, Ch.~7\\
+    19 & Second-order port modes (2D) & exact cut-offs, LSM$_{10}$ & TE$_{10}$ $2.4\times10^{-11}$ (order 4.00); LSM$_{10}$
+      $6.7\times10^{-9}$; coax $Z_0$ $1.5\times10^{-4}$ & $10^{-8}$--$10^{-6}$; coax $10^{-4}$ & 12 of 13, Ch.~7\\
+    20 & Combiner, second-order elements & 2D reference (check 17) & crossing $-\SI{0.10}{MHz}$, order 3.2; level
+      $1.5\times10^{-6}$\,dB; phase \ang{4e-4} & $<\SI{2}{MHz}$ and decreasing; order $\ge3$ & 7 of 8, Ch.~8\\
+    21 & SI metrics: TDR, mask, NEXT/FEXT & closed forms & TDR plateau $4\times10^{-16}$; rise time $1.5\times10^{-4}$;
+      creep $0.67\,\%$; NEXT, FEXT $1.9\,\%$, $0.6\,\%$ ($\Order(k^2)$) & $10^{-9}$--$5\times10^{-2}$ & PASS (21),
+      Ch.~9\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+In total, 16 checks pass completely and 5 (checks 9, 12, 18, 19, 20) have failing sub-checks. Of the failing sub-checks, one is a reference that
+lacks physics (9.1), several are narrow misses of targets that were set from optimistic predictions (9.4--9.7, 12.11),
+and the rest are limits of unstructured meshes or of the memory budget in measuring convergence orders (12.15, 12.19,
+18.6, 18.7, 20.1) or of straight-sided elements (19.13). None reveals a wrong formulation.
+
+\begin{insummary}
+Twenty-one scripted checks, each against an exact or independent reference with a target fixed in advance; 16 pass
+completely. The failures are kept and diagnosed; none is a bug in a formulation.
+\end{insummary}
+
+%======================================================================================================================
+\section{Milestone by milestone: what the failures taught}
+\label{sec:va-milestones}
+
+\subsection{M1: quasi-static extraction and skin effect (checks 1--4)}
+
+All four checks pass, but two lessons came out of them. The first concerns convergence. The capacitance of the coax
+computed from the stored energy converges as $h^2$, while the capacitance from the surface flux of the gradient converges
+only as $h$ (order 0.9): an energy is a stationary quantity, and its error is the square of the field error
+(\cref{ch:fem-static}). At the finest mesh the net error of $C$ was a deceptively small $3\times10^{-8}$, because the
+finite-element error ($C_h$ too high) and the polygonal approximation of the circles ($C$ too low) nearly cancel;
+the check therefore measures the two parts separately, each at order 2, and quotes $2.3\times10^{-5}$ as the
+representative accuracy. An independent review of M1 and M2 reproduced every number and found no bug, but noted that
+four sub-checks of check 1 were one test in disguise; exact layered coaxes with mixed loss tangents were added as the
+first real test of $G$ with several dielectrics.
+
+The second lesson is numerical. The power identity of check 4 first failed ($1.2\times10^{-9}$ against $10^{-10}$). A first
+guess, round-off in the assembly, was tested with long-double element matrices and refuted. The real cause is a
+cancellation: at \SI{20}{GHz} the imposed current of \SI{1}{A} is the difference of two terms of about
+$7\times10^4$\,A, so about five digits are lost (\cref{ch:skin}). Mixed-precision iterative refinement restored the
+identity to $3.7\times10^{-12}$, with the target unchanged; the resistance used in the RLGC table, computed from the
+Joule loss, had been accurate all along.
+
+\subsection{M2: port modes (checks 5 and 19)}
+
+Check 5 passes its 36 sub-checks, 21 of them independent. Its notes record two limits rather than failures. The
+current of the power--current impedance must be computed from Ampère's law averaged over a family of loops: a single
+loop does not converge (its errors went $1.5\times10^{-3}$, $8.4\times10^{-4}$, $1.4\times10^{-3}$ under refinement),
+because the normal derivative of a linear field is only first-order accurate pointwise, the same lesson as the surface
+flux of check 1. And below \SI{1}{MHz} the mode solver loses accuracy, growing as $f^{-2}$: the low-frequency breakdown
+of the curl--curl formulation (\cref{ch:ports}), harmless in the signal-integrity band.
+
+The second-order port modes of check 19 converge at order 4 to $10^{-11}$, but the coax impedance misses its target
+($1.5\times10^{-4}$ against $10^{-4}$). The diagnosis is quantitative: the polygonal approximation of the circles
+predicts $+1.52\times10^{-4}$, the observed error is $+1.50\times10^{-4}$, and the finite-element remainder
+($-2.2\times10^{-6}$) converges at about order 3. Higher-order elements on straight-sided triangles cannot see a
+circle more accurately than its polygon; curved elements would be needed.
+
+\subsection{M3: three-dimensional finite elements (checks 6--8, 16, 18)}
+
+The first-order solver passes checks 6, 7, 8 and 16. The first runs of checks 6 and 8 each failed once, both times
+because of the test, not the solver: the reference of check 6 used the propagation constant $\beta_1$ twice, and the
+half-height model of check 8 had only about five elements across its height; both were corrected with the targets
+unchanged. Checks 6 and 8 compare complex values, so they are the tests of the time convention: on the geometry an
+independent reviewer suggested, the solver converges to $\Mat S$ (errors $2.2\times10^{-3}$ and $8.1\times10^{-3}$), not to
+$\overline{\Mat S}$ (errors $0.57$ and $1.88$).
+
+Check 18 (second-order elements) fails two sub-checks: on unstructured meshes the empty-guide error converges at order
+2.26 instead of the expected 4, and $\abs{S_{11}}$ does not decrease over the finest levels. The elements are not at
+fault: Gmsh meshes at different sizes are not nested, and at errors of $10^{-4}$ the mesh-to-mesh scatter of the
+discrete dispersion is as large as the $h^4$ decrease between levels 25\,\% apart. On nested meshes the order is 4.30;
+that diagnostic sub-check was added after the failure and is labelled as such, not as a blind test. The lesson
+recurs in the combiner: convergence orders need nested meshes, or many levels.
+
+\subsection{M3b: the waveguide combiner (checks 11--13, 17, 20)}
+
+The combiner gave the most instructive episode of the project (\cref{ch:combiner}). The first three-dimensional result,
+on uniform meshes, put the crossing of $\abs{S_{12}}$ and $\abs{S_{14}}$ at \SI{19.929}{GHz}, within $0.06\,\%$ of the
+HFSS tutorial's \SI{19.94}{GHz}: it looked like a validation. The independent two-dimensional reference of check 17,
+which uses the exact H-plane reduction and high-order elements, showed that both were too high, by \SI{43}{MHz} and
+\SI{57}{MHz}: the agreement was a coincidence. HFSS's difference is about one time its own adaptive tolerance, so HFSS
+is consistent with its stated accuracy; our extrapolated error bound (\SI{34}{MHz}) did not contain the true value.
+
+Check 12 fails three sub-checks with first-order elements and corner grading. A field value taken from the HFSS
+tutorial ($<0.6\,\%$) is missed at $0.66\,\%$ (12.11): the target was a vendor figure, obtained with lossy walls and
+another mesh. A Richardson-type error bound of \SI{9.9}{MHz} does not contain the reference, \SI{12.4}{MHz} away (12.15):
+extrapolated bounds can underestimate. And the observed order of the crossing error is 0.97 on the two finest levels
+(12.19), most likely mesh-to-mesh noise of a few megahertz, amplified because the crossing is the intersection of two
+nearly flat curves. Even the port numbering was tested by the physics: with the numbering of a study note, $\abs{S_{11}}$
+had no minimum in the band, which led back to the tutorial's screenshots, where the two ends are the other way round.
+
+With second-order elements and a power-law grading of fixed radius (check 20), the crossing error drops to
+\SI{0.10}{MHz}, twenty times inside the \SI{2}{MHz} target, at an observed order of 3.2. The one failing clause (20.1)
+asked the error to decrease monotonically; it changes sign between two levels. A probe showed that the single element
+layer along $z$ contributes a mesh-dependent error of a few hundred kilohertz, and a monotone sequence would need two
+layers down to the finest level, about a million unknowns, beyond the memory cap.
+
+\subsection{M4: the line model and the channel (checks 9, 10, 14, 15, 21)}
+
+Checks 10, 14, 15 and 21 pass; \cref{sec:cn-verification} gives their details. Two first-run failures were in the
+references: check 15.4 forgot that the inverse real FFT drops the imaginary part of the Nyquist coefficient (the missing
+energy, computed by hand, equals the observed error to all digits), and check 21.4 read the 20 and \SI{80}{\%} crossings
+of an edge by linear interpolation, which is second-order accurate away from the inflection point; exact spectral
+oversampling divided the error by 64 as predicted. Check 21.12 did better than its target: the crosstalk formulas have
+relative errors $\Order(k^2)$, not $\Order(k)$, because near- and far-end crosstalk are odd functions of the coupling.
+
+Check 9 is the most important failure of the project, because it is a failure of a plan. The plan asked the
+three-dimensional microstrip to agree with the static RLGC line model within \SI{0.1}{dB} up to \SI{20}{GHz}. It agrees
+to \SI{0.155}{dB}. The full-wave line model, built from the mode solver on the same cross-section, agrees with the
+three-dimensional result to \SI{0.002}{dB}, and differs from the static model by \SI{0.153}{dB} on its own: the static
+model lacks the quasi-TEM dispersion ($\epseff$ $+7.6\,\%$ and dielectric attenuation $+13\,\%$ at \SI{20}{GHz}). The
+lesson: a reference must contain the same physics as the solver it judges. The four narrow misses of 9.4--9.7 (by 3 to
+16\,\%) come from the coarse cross-section of the three-dimensional port; their targets had been set from an optimistic
+prediction and were kept.
+
+\begin{insummary}
+The failures taught six things: energy quantities converge faster than pointwise ones; cancellation can hide in a
+constraint; unitarity cannot detect a conjugated $\Mat S$, phases can; extrapolated error bounds and agreement with a
+commercial solver can mislead, and only an independent reference settles the question; convergence orders need nested
+meshes; and a reference must contain the physics of what it judges.
+\end{insummary}
+
+%======================================================================================================================
+\section{How to rerun the checks}
+\label{sec:va-rerun}
+
+Every check is a standalone script, run from the root of the repository in the project's Python environment (Python
+3.12 with NumPy, SciPy, Gmsh, meshio and scikit-rf, from conda-forge; the README gives the commands):
+\begin{center}
+\begin{minipage}{0.9\linewidth}
+\small
+\begin{verbatim}
+python checks/check_01_coax.py
+python checks/check_14_tline_model.py
+\end{verbatim}
+\end{minipage}
+\end{center}
+Each prints one \code{CHECK} line per sub-check, with value, reference, error, target and verdict, and writes
+\code{out/check\_NN.json}; the exit code is non-zero if a sub-check fails. Check 9 also accepts \texttt{-{}-quick}, a smoke
+test of the script (one coarse level, three frequencies), which is not a check result.
+
+The checks were run on a six-core desktop under a memory cap, through
+\begin{center}
+\begin{minipage}{0.9\linewidth}
+\small
+\begin{verbatim}
+MEM=6000M sh tools/remote.sh python checks/check_09_microstrip_3d.py
+\end{verbatim}
+\end{minipage}
+\end{center}
+which copies a snapshot of the working tree to the desktop by git, runs the command under the cap
+(\code{tools/limit.sh}, single-threaded BLAS), and brings back \code{out/} and \code{figures/}. The two-dimensional checks
+need less than \SI{4}{GB} and run in seconds to minutes. The three-dimensional checks need 3 to \SI{6}{GB}; the longest
+are check 9 (about two hours, twenty frequencies on three mesh levels), and checks 12 and 17 (24 to 36 minutes). The
+figures of each chapter that come from a check are regenerated by the same run; those of the book are produced by the
+scripts \code{book/scripts/chNN\_*.py} from the checks' outputs.
+
+\begin{insummary}
+Run \code{python checks/check\_NN\_*.py} from the repository root; each script prints its verdicts and writes
+\code{out/check\_NN.json}. Two-dimensional checks are quick; the three-dimensional ones need up to \SI{6}{GB} and, for
+check 9, two hours.
+\end{insummary}

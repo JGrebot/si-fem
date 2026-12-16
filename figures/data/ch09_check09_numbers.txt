@@ -1,0 +1,13 @@
+geometry: w = 0.91 mm, h = 0.5 mm, box 5.0 x 2.5 mm, l = 20.0 mm
+static (Richardson): Z0 = 50.126 Ohm, eps_eff = 3.2036, C = 119.11 pF/m, L = 299.26 nH/m, G(1 GHz) = 13.259 mS/m
+max | |S21|_dB 3D - C | = 0.0019 dB (rebuilt; check 9.2 printed 0.0019)
+max | |S21|_dB 3D - B | = 0.1547 dB (check 9.1 printed 0.1547)
+max | |S21|_dB B - C | = 0.1528 dB; phase B - C at 20 GHz = +32.25 deg
+|S21| at 20 GHz: 3D -1.3092, C -1.3073, B -1.1545 dB
+f = 1 GHz: eps_eff = 3.2045, eps_eff/eps_eff(0) - 1 = +0.0003, kappa^2 = 0.0004, ratio = 0.818; Z_pi = 50.11+0.44j, Z_pv(x=0) = 50.16 Ohm
+f = 10 GHz: eps_eff = 3.2905, eps_eff/eps_eff(0) - 1 = +0.0271, kappa^2 = 0.0373, ratio = 0.726; Z_pi = 49.88+0.46j, Z_pv(x=0) = 53.47 Ohm
+f = 20 GHz: eps_eff = 3.4484, eps_eff/eps_eff(0) - 1 = +0.0764, kappa^2 = 0.1493, ratio = 0.512; Z_pi = 51.07+0.49j, Z_pv(x=0) = 58.43 Ohm
+alpha at 20 GHz: static 6.646 Np/m, full-wave 7.523 Np/m (ratio 1.132)
+phase of S21 over the line at 20 GHz: beta l = 15.57 rad; extra from dispersion 0.563 rad
+max |S11| 3D = 0.0137 (-37.3 dB)
+check 10: 1 - sigma_max(S_50) from 6.02e-04 (1 GHz) to 0.139; dissipated power per incident watt 0.013 to 0.261; identity max 1.49e-12

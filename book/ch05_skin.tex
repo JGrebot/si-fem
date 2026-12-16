@@ -1,0 +1,1824 @@
+% Chapter 5: conductor loss and skin effect (module eddy, eddy-current meshes of mesh2d; checks 3 and 4).
+% Numbers: RESULTS.md, checks/check_03_round_wire.py, checks/check_04_skin_limits.py (out/check_0[34].json,
+% out/m1_rlgc_microstrip.csv), book/scripts/ch05_wire.py (figures/data/ch05_numbers.txt) and
+% book/scripts/ch05_microstrip.py (figures/data/ch05_ms_numbers.txt).
+% Forward references to unwritten chapters are hard-coded ("Chapter 7" surface impedance, "Chapter 9" channel).
+\chapter{Conductor loss and skin effect}
+\label{ch:skin}
+
+Chapters~\ref{ch:static} and~\ref{ch:fem-static} computed three of the four line parameters, $L$, $C$ and $G$, by
+treating the conductors as perfect. The fourth one, the resistance $R$ per unit length, cannot be obtained that
+way: it exists only because the metal is \emph{not} perfect. At direct current the answer is the one from school,
+$R = 1/(\sigma A)$ for a conductor of conductivity $\sigma$ and cross-section area $A$. A copper trace \SI{1}{mm}
+wide and \SI{35}{\micro m} thick has $R\approx\SI{0.5}{\ohm/m}$. At \SI{20}{GHz} the same trace has about
+\SI{40}{\ohm/m}, eighty times more, and none of the copper has changed. The engineering question of this chapter is:
+\emph{why does the resistance of a conductor grow with frequency, by how much, and how do we compute it for the
+cross-section of a real line?}
+
+The short answer is that an alternating current does not use the whole conductor. It crowds into a thin layer under
+the surface, the \emph{skin}, whose thickness, the \emph{skin depth} $\delta$, shrinks as $1/\sqrt f$. At
+\SI{20}{GHz} the skin depth of copper is less than half a micrometre. \Cref{fig:sk-overview} shows where the current
+flows in a microstrip at that frequency: in a thin layer on the bottom face of the strip, the one that faces the
+ground, with a strong concentration at the two corners, and in a band of the ground plane just under the strip. The
+copper that carries the current is a small fraction of the copper available, so the resistance is large.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.25]
+    % substrate, ground plane and strip (not to scale: thicknesses exaggerated)
+    \fill[substrate] (-5,0) rectangle (5,1.6);
+    \fill[conductor!35] (-5,-0.35) rectangle (5,0);
+    \fill[conductor!35] (-1.2,1.6) rectangle (1.2,1.95);
+    % current layers: bottom face of the strip, its sides and corners, band in the ground under the strip
+    \fill[sred!85] (-1.2,1.6) rectangle (1.2,1.66);
+    \fill[sred!45] (-1.2,1.89) rectangle (1.2,1.95);
+    \fill[sred!70] (-1.2,1.6) rectangle (-1.14,1.95);
+    \fill[sred!70] (1.14,1.6) rectangle (1.2,1.95);
+    \fill[sred] (-1.2,1.6) circle (0.07) (1.2,1.6) circle (0.07);
+    \shade[left color=conductor!35, right color=sred!80] (-3.6,-0.06) rectangle (0,0);
+    \shade[left color=sred!80, right color=conductor!35] (0,-0.06) rectangle (3.6,0);
+    \draw[thin] (-5,0) -- (5,0) (-5,-0.35) -- (5,-0.35) (-1.2,1.6) rectangle (1.2,1.95);
+    \node[font=\scriptsize] at (-2.4,0.55) {substrate, $\epsr = 4.4$};
+    \node[font=\scriptsize] at (-3.4,2.3) {air};
+    \node[font=\scriptsize, anchor=west] at (1.45,1.78) {strip, copper, $\sigma = \SI{5.8e7}{S/m}$};
+    \node[font=\scriptsize] at (-3.6,-0.6) {ground plane, copper};
+    % dimensions
+    \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-1.2,2.25) -- node[above, font=\scriptsize] {$w = \SI{1}{mm}$} (1.2,2.25);
+    \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-4.4,0) -- node[right, font=\scriptsize] {$h = \SI{0.5}{mm}$} (-4.4,1.6);
+    \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-1.5,1.6) -- node[left, font=\scriptsize] {$t$} (-1.5,1.95);
+    % current direction
+    \draw[thin] (-1.6,2.68) circle (0.09); \fill (-1.6,2.68) circle (0.025);
+    \node[font=\scriptsize, anchor=west] at (-1.45,2.68) {$I$ out of the page in the strip, back in the ground};
+    % skin depth zoom
+    \draw[sgray] (0.6,1.57) rectangle (0.9,1.7);
+    \draw[sgray] (0.9,1.57) -- (3.0,1.0);
+    \begin{scope}[shift={(3.0,0.25)}]
+      \fill[conductor!35] (0,0) rectangle (1.6,0.75);
+      \fill[sred!85] (0,0) rectangle (1.6,0.18);
+      \shade[bottom color=sred!85, top color=conductor!35] (0,0.18) rectangle (1.6,0.45);
+      \draw[sgray] (0,0) rectangle (1.6,0.75);
+      \draw[{Stealth[length=1mm]}-{Stealth[length=1mm]}] (1.75,0) -- node[right, font=\scriptsize] {$\delta$} (1.75,0.18);
+    \end{scope}
+  \end{tikzpicture}
+  \caption{A microstrip at \SI{20}{GHz} (not to scale: the copper thickness $t = \SI{35}{\micro m}$ is drawn much
+    thicker than it is). The current (red) flows in a layer about one skin depth $\delta\approx\SI{0.47}{\micro m}$
+    thick: mostly on the face of the strip that looks at the ground, strongly concentrated at the two bottom corners,
+    and in a band of the ground plane under the strip. Computed current maps are shown in
+    \cref{sec:sk-microstrip}.}
+  \label{fig:sk-overview}
+\end{figure}
+
+The chapter proceeds from the simplest case to the general one, as \cref{ch:static} did for the capacitance. We
+first explain why a conductor pushes its current to the surface (\cref{sec:sk-why}). We then solve, by hand, a flat
+metal filling a half-space (\cref{sec:sk-halfspace}): this gives the skin depth, the surface resistance and the
+internal inductance, with numbers for copper and aluminium. Next comes the round wire, solved exactly with Bessel
+functions, with its low- and high-frequency limits (\cref{sec:sk-wire}). Only then do we pose the problem for an
+arbitrary cross-section (\cref{sec:sk-formulation}), discretise it with the finite elements of
+\cref{ch:fem-static} (\cref{sec:sk-discrete}), and extract $R$ and $L$ from the solution (\cref{sec:sk-impedance}).
+\Cref{sec:sk-mesh} explains how fine the mesh must be, \cref{sec:sk-microstrip} applies everything to the microstrip
+of \cref{fig:sk-overview}, and \cref{sec:sk-float} tells the story of a test that failed for a reason that had
+nothing to do with electromagnetism. We end with what the model leaves out (\cref{sec:sk-limits}), the verification
+(\cref{sec:sk-verification}) and a map of the code (\cref{sec:sk-code}). The resulting table of $R(f)$, $L(f)$,
+$G(f)$ and $C$ feeds the channel model of Chapter~9.
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  \sigma,\ \mu,\ \nu & conductivity (\si{S/m}), permeability ($\mu = \mu_0$ here), reluctivity $\nu = 1/\mu$\\
+  \delta & skin depth $\sqrt{2/(\omega\mu\sigma)}$\\
+  k & complex wavenumber in the metal, $k^2 = -\jj\omega\mu\sigma$, $k = (1-\jj)/\delta$\\
+  Z_s,\ R_s,\ L_s & surface impedance $(1+\jj)/(\sigma\delta)$, surface resistance $1/(\sigma\delta)$, surface
+    inductance $\mu\delta/2$ (all per square)\\
+  J_s & surface current density: current per unit width of a surface (\si{A/m})\\
+  a,\ R_0,\ L_0 & radius of a round wire, its DC resistance $1/(\sigma\pi a^2)$ and DC internal inductance $\mu/(8\pi)$\\
+  Z_{\mathrm{int}},\ L_{\mathrm{int}},\ L_{\mathrm{ext}} & internal impedance of a conductor; internal and external
+    inductance\\
+  J_0,\ J_1 & Bessel functions of the first kind, orders 0 and 1\\
+  A & $z$ component of the magnetic vector potential, $\Bv = \curl(A\zh)$ (\si{Wb/m})\\
+  \Omega_k,\ I_k,\ u_k & cross-section of conductor $k$, its imposed net current, its voltage drop per unit length
+    (\si{V/m})\\
+  \Mat K,\ \Mat M,\ \Mat B,\ \Mat G & stiffness ($\nu$), mass ($\sigma$), load ($\sigma$ per conductor) matrices;
+    $G_k = \sigma_k\abs{\Omega_k}$\\
+  \Mat S,\ \Mat Y & $\Mat S = \Mat K + \jj\omega\Mat M$; admittance matrix of the conductors\\
+  h,\ h_{\mathrm{surf}} & mesh size; mesh size at a conductor surface\\
+\end{notation}
+
+%======================================================================================================================
+\section{Why the current goes to the surface}
+\label{sec:sk-why}
+
+\subsection{A conductor is a very lossy medium}
+
+Inside a metal, Ohm's law $\Jv = \sigma\Ev$ ties the current density to the electric field. Ampère's law with the
+displacement current reads
+\[
+  \curl\Hv = \sigma\Ev + \jj\omega\varepsilon\Ev = (\sigma + \jj\omega\varepsilon)\,\Ev .
+\]
+The two terms on the right compare as $\sigma$ against $\omega\varepsilon$. For copper, $\sigma = \SI{5.8e7}{S/m}$,
+and at \SI{20}{GHz}, $\omega\varepsilon_0 = \SI{1.1}{S/m}$: the conduction current is fifty million times larger
+than the displacement current (computed here: $\sigma/(\omega\varepsilon_0) = 5.2\times10^7$). So inside the metal we
+drop the displacement current without hesitation, and the two curl equations become
+\begin{equation}
+  \curl\Hv = \sigma\Ev, \qquad \curl\Ev = -\jj\omega\mu\Hv .
+  \label{eq:sk-mqs}
+\end{equation}
+This is the \emph{magneto-quasi-static} approximation. It is the regime of eddy currents in transformers, of
+induction heating, and of the skin effect.
+
+\subsection{The diffusion equation}
+
+We eliminate $\Hv$. Take the curl of Faraday's law and insert Ampère's law:
+\[
+  \curl\curl\Ev = -\jj\omega\mu\,\curl\Hv = -\jj\omega\mu\sigma\Ev .
+\]
+The vector identity $\curl\curl\Ev = \grad(\divg\Ev) - \nabla^2\Ev$ turns the left-hand side into a Laplacian if
+$\divg\Ev = 0$. In a homogeneous conductor this is true: a charge density placed inside a metal disappears to the
+surface in a time of order $\varepsilon/\sigma\approx\SI{e-19}{s}$, so the interior carries no charge, and Gauss's
+law gives $\divg\Ev = 0$. Hence
+\begin{equation}
+  \nabla^2\Ev = \jj\omega\mu\sigma\,\Ev .
+  \label{eq:sk-diffusion}
+\end{equation}
+Compare this with the wave equation in a dielectric, $\nabla^2\Ev = -\omega^2\mu\varepsilon\Ev$: the right-hand side
+has changed from a negative real number to a positive imaginary one. Going back to the time domain ($\jj\omega\to
+\partial/\partial t$), \cref{eq:sk-diffusion} is $\nabla^2\Ev = \mu\sigma\,\partial\Ev/\partial t$, the heat
+equation. The field inside a metal does not propagate as a wave; it \emph{diffuses}, like heat into a cold wall,
+with diffusivity $1/(\mu\sigma)$. Since $\Jv = \sigma\Ev$, the current density obeys the same equation.
+
+A diffusion process that is driven at the surface at angular frequency $\omega$ penetrates over a distance of
+order $\sqrt{\text{diffusivity}/\omega} = 1/\sqrt{\omega\mu\sigma}$ before it is smoothed out: if you heat the surface
+of a wall periodically, only a thin outer layer of the wall follows the oscillation. This distance, up to a factor
+$\sqrt2$, is the skin depth. The next section computes it exactly.
+
+\subsection{The same thing in words: Lenz's law}
+
+There is a second way to see why the current avoids the interior, which does not need the diffusion equation. Think
+of a round wire as a bundle of thin parallel filaments, all connected together at both ends, so that they share the
+same voltage drop. A filament on the axis is surrounded by the magnetic field of all the others: it links more
+magnetic flux, so it has more inductance than a filament at the surface. At DC inductance does not matter and the
+current divides uniformly, according to the resistances. As the frequency rises, the reactance $\omega L$ of each
+filament grows, and the current prefers the filaments of lowest inductance: those at the surface. In the language of
+Lenz's law, the changing magnetic field inside the wire induces an electric field that opposes the current in the
+middle and reinforces it at the surface. The same mechanism, between two conductors instead of within one, is the
+\emph{proximity effect}: the return current in a ground plane gathers under the signal conductor, because that
+path encloses the least flux.
+
+\begin{insummary}
+Inside a good conductor the conduction current dwarfs the displacement current ($\sigma/\omega\varepsilon_0\approx
+5\times10^7$ for copper at \SI{20}{GHz}), so the fields obey the diffusion equation $\nabla^2\Ev =
+\jj\omega\mu\sigma\Ev$, not a wave equation. Driven from the surface, they penetrate only a short distance. In
+circuit terms, inner current paths have more inductance, so at high frequency the current moves to the surface.
+\end{insummary}
+
+%======================================================================================================================
+\section{The half-space by hand}
+\label{sec:sk-halfspace}
+
+\subsection{Setting}
+
+The simplest conductor is a flat metal that fills the half-space $x>0$, with air (or a dielectric) in $x<0$
+(\cref{fig:sk-halfspace}a). Above the metal there is an alternating magnetic field parallel to the surface, as there
+is above a ground plane under a signal trace. It drives a current density along $z$, parallel to the surface and
+uniform along it, so the only unknown is the profile across the depth: $\Ev = E_z(x)\,\zh$ and $\Jv = J_z(x)\,\zh$.
+Real conductors are not half-spaces, but at high frequency the current layer is so thin that any smooth conductor
+surface looks flat to it. This is why the half-space is the building block of everything else.
+
+\subsection{Solving the diffusion equation}
+
+With $E_z$ depending on $x$ only, \cref{eq:sk-diffusion} becomes an ordinary differential equation:
+\begin{equation}
+  \frac{\dd^2E_z}{\dd x^2} = \jj\omega\mu\sigma\,E_z .
+  \label{eq:sk-ode}
+\end{equation}
+Its solutions are exponentials $\ee^{px}$ with $p^2 = \jj\omega\mu\sigma$. To take the square root of $\jj$, write
+$\jj = \ee^{\jj\pi/2}$, so $\sqrt\jj = \ee^{\jj\pi/4} = (1+\jj)/\sqrt2$, and
+\[
+  p = \pm(1+\jj)\sqrt{\frac{\omega\mu\sigma}{2}} = \pm\frac{1+\jj}{\delta},
+  \qquad\text{with}\qquad
+  \boxed{\;\delta = \sqrt{\frac{2}{\omega\mu\sigma}} = \frac{1}{\sqrt{\pi f\mu\sigma}}\;}.
+\]
+The root with the plus sign grows without bound into the metal and is rejected. What remains is
+\begin{equation}
+  E_z(x) = E_0\,\ee^{-(1+\jj)x/\delta} = E_0\,\ee^{-x/\delta}\,\ee^{-\jj x/\delta},
+  \qquad J_z(x) = \sigma E_z(x),
+  \label{eq:sk-halfspace}
+\end{equation}
+where $E_0$ is the field at the surface. The quantity $\delta$ is the skin depth. It has the dimension of a length
+(check: $\omega\mu\sigma$ has units $\si{s^{-1}}\cdot\si{H/m}\cdot\si{S/m} = \si{m^{-2}}$).
+
+\Cref{eq:sk-halfspace} has two factors, and each says something. The factor $\ee^{-x/\delta}$ is the amplitude: the
+current density falls by a factor $\ee\approx2.7$ per skin depth, to $5\%$ at $3\delta$ and below $1\%$ at
+$5\delta$. The factor $\ee^{-\jj x/\delta}$ is a phase lag that grows linearly with depth: one radian per skin depth.
+Deeper layers oscillate later than the surface, as if a heavily damped wave were travelling into the metal.
+\Cref{fig:sk-halfspace}b shows both: the envelope, and the real part of $J_z$ at four instants of the period. At every
+instant some layer a few skin depths deep carries current that flows \emph{backwards}; it is tiny, but it is a sign that this is
+a wave-like diffusion, not a simple exponential cut-off.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.34\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=1.0]
+      \fill[dielectric] (-1.4,0) rectangle (0,3.2);
+      \fill[conductor!30] (0,0) rectangle (3.0,3.2);
+      \shade[left color=sred!90, right color=conductor!30] (0,0) rectangle (1.3,3.2);
+      \draw[thick] (0,0) -- (0,3.2);
+      \draw[-{Stealth[length=1.5mm]}] (0,-0.25) -- (3.1,-0.25) node[below left, font=\scriptsize] {$x$ (depth)};
+      \foreach \y in {0.5,1.3,2.1,2.9} \draw[thin] (0.4,\y) circle (0.07) (0.4,\y) node[font=\tiny] {$\cdot$};
+      \node[font=\scriptsize] at (-0.7,2.7) {air};
+      \node[font=\scriptsize, align=center] at (2.25,2.7) {metal\\$\sigma$, $\mu_0$};
+      \draw[sblue, thick, -{Stealth[length=1.5mm]}] (-1.2,1.0) -- (-1.2,2.0) node[above, font=\scriptsize] {$\Hv$};
+      \node[font=\scriptsize, align=center] at (1.7,1.1) {$J_z$ along $z$\\(out of page)};
+      \draw[{Stealth[length=1.1mm]}-{Stealth[length=1.1mm]}] (0,0.15) -- node[above, font=\scriptsize] {$\delta$} (0.55,0.15);
+    \end{tikzpicture}
+    \caption{The metal fills $x>0$.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.58\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[width=\linewidth, height=0.62\linewidth, grid=major, xlabel={depth $x/\delta$},
+          ylabel={$J_z/J_z(0)$}, xmin=0, xmax=5, ymin=-1.05, ymax=1.05, legend pos=south east,
+          legend style={font=\scriptsize}, legend cell align=left]
+        \addplot[black, thick, domain=0:5, samples=100] {exp(-x)};
+        \addlegendentry{envelope $\ee^{-x/\delta}$}
+        \addplot[black, thick, domain=0:5, samples=100, forget plot] {-exp(-x)};
+        \addplot[sblue, domain=0:5, samples=100] {exp(-x)*cos(deg(-x))};
+        \addlegendentry{$\omega t = 0$}
+        \addplot[sred, domain=0:5, samples=100] {exp(-x)*cos(deg(pi/4 - x))};
+        \addlegendentry{$\omega t = \pi/4$}
+        \addplot[sgreen, domain=0:5, samples=100] {exp(-x)*cos(deg(pi/2 - x))};
+        \addlegendentry{$\omega t = \pi/2$}
+        \addplot[sorange, domain=0:5, samples=100] {exp(-x)*cos(deg(3*pi/4 - x))};
+        \addlegendentry{$\omega t = 3\pi/4$}
+      \end{axis}
+    \end{tikzpicture}
+    \caption{Current density across the depth.}
+  \end{subfigure}
+  \caption{The skin effect in a metal half-space. (a) A magnetic field parallel to the surface drives a current
+    along $z$ that is confined to a layer of a few skin depths. (b) The current density
+    $\Real\bigl(J_z(x)\,\ee^{\jj\omega t}\bigr) = J_z(0)\,\ee^{-x/\delta}\cos(\omega t - x/\delta)$ at four instants of
+    the period (coloured), and its envelope (black), from \cref{eq:sk-halfspace}. The amplitude falls by $\ee$ per
+    skin depth and the phase lags by one radian per skin depth.}
+  \label{fig:sk-halfspace}
+\end{figure}
+
+\subsection{The total current and the surface impedance}
+
+What a circuit sees is not the current density but the total current. Per unit width of the surface (in the $y$
+direction), the current is the integral over the depth:
+\begin{equation}
+  J_s = \int_0^\infty J_z(x)\,\dd x = \sigma E_0\int_0^\infty\ee^{-(1+\jj)x/\delta}\,\dd x
+      = \frac{\sigma E_0\,\delta}{1+\jj} .
+  \label{eq:sk-Js}
+\end{equation}
+This $J_s$, in amperes per metre, is called the \emph{surface current density}. The ratio of the electric field at the
+surface (the voltage drop per unit length along $z$ that an observer at the surface would measure) to the current per
+unit width is an impedance:
+\begin{equation}
+  \boxed{\;Z_s = \frac{E_0}{J_s} = \frac{1+\jj}{\sigma\delta} = R_s + \jj\omega L_s,
+  \qquad R_s = \frac{1}{\sigma\delta},\qquad \omega L_s = R_s .\;}
+  \label{eq:sk-Zs}
+\end{equation}
+It is called the \emph{surface impedance}, and its unit is the ohm, often written \enquote{ohm per square}: a square
+patch of surface, of any size, has the resistance $R_s$ between two opposite edges, because doubling its length doubles
+the resistance while doubling its width halves it.
+
+Its real part has a simple meaning. A slab of thickness $\delta$ carrying a \emph{uniform} current has a resistance per
+square of exactly $1/(\sigma\delta)$. So for loss, the metal behaves as if the current were uniform over one skin depth
+and absent below. This is the rule of thumb of every microwave engineer.
+
+Its imaginary part is less familiar. Because $1+\jj$ has equal real and imaginary parts, the surface also has a
+reactance equal to its resistance, $\omega L_s = R_s$, that is, an inductance per square
+\begin{equation}
+  L_s = \frac{R_s}{\omega} = \frac{1}{\omega\sigma\delta} = \frac{\mu\delta}{2}
+  \label{eq:sk-Ls}
+\end{equation}
+(using $\omega\sigma = 2/(\mu\delta^2)$ from the definition of $\delta$). This is the \emph{internal inductance}: it comes
+from the magnetic field \emph{inside} the metal. It is the inductance of a layer of thickness $\delta/2$ filled
+with the full surface field; we verify this through the energy in the next subsection. A perfect conductor has neither
+term: $\sigma\to\infty$ gives $\delta\to0$ and $Z_s\to0$.
+
+\subsection{Loss and stored energy, checked}
+
+Both parts of $Z_s$ can be recomputed from energies, which we will need for the finite element method. The magnetic
+field inside the metal follows from Ampère's law: at depth $x$, the field parallel to the surface equals the current
+per unit width that still flows \emph{below} $x$ (take a rectangular loop with one long side at depth $x$ and the other
+deep in the metal, where everything vanishes). By \cref{eq:sk-Js} with the lower limit $x$ instead of $0$,
+\[
+  \abs{H(x)} = \abs{J_s}\,\ee^{-x/\delta} .
+\]
+With peak phasors the time-averaged Joule loss and magnetic energy per unit area of surface are
+\[
+  P = \frac12\int_0^\infty\frac{\abs{J_z}^2}{\sigma}\,\dd x = \frac{\sigma\abs{E_0}^2}{2}\cdot\frac{\delta}{2},
+  \qquad
+  W_m = \frac{\mu}{4}\int_0^\infty\abs{H}^2\,\dd x = \frac{\mu}{4}\abs{J_s}^2\,\frac{\delta}{2} .
+\]
+Since $\abs{J_s}^2 = \sigma^2\abs{E_0}^2\delta^2/2$ by \cref{eq:sk-Js}, the loss is $P = \tfrac12\abs{J_s}^2/(\sigma\delta) =
+\tfrac12R_s\abs{J_s}^2$, the familiar $\tfrac12RI^2$. And the energy is $W_m = \tfrac14(\mu\delta/2)\abs{J_s}^2 =
+\tfrac14L_s\abs{J_s}^2$, the familiar $\tfrac14LI^2$ with $L_s = \mu\delta/2$. The two parts of $Z_s$ are exactly the
+dissipated power and the stored magnetic energy inside the metal. This pair of identities, loss gives $R$ and energy
+gives $L$, is what the finite element code uses in \cref{sec:sk-impedance}.
+
+\subsection{Numbers}
+
+\Cref{tab:sk-numbers} gives the skin depth and surface impedance of copper and aluminium at three frequencies. The
+skin depth falls as $1/\sqrt f$ and the surface resistance grows as $\sqrt f$: ten times the frequency gives
+$\sqrt{10}\approx3.16$ times the loss. At the frequencies of a power line, the skin depth of copper is
+\SI{9.3}{mm} and nobody cares; at \SI{1}{MHz} it is \SI{66}{\micro m}, already less than the thickness of a typical
+circuit-board trace plus its ground; above \SI{1}{GHz} it is a few micrometres or less, comparable to the
+roughness of the copper surface (\cref{sec:sk-limits}).
+
+\begin{table}[t]
+  \centering
+  \caption{Skin depth $\delta = 1/\sqrt{\pi f\mu_0\sigma}$, surface resistance $R_s = 1/(\sigma\delta)$ and
+    internal (surface) inductance $L_s = \mu_0\delta/2$, per square, for copper ($\sigma = \SI{5.8e7}{S/m}$) and
+    aluminium ($\sigma = \SI{3.8e7}{S/m}$). Computed by \code{book/scripts/ch05\_wire.py}.}
+  \label{tab:sk-numbers}
+  \small
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{copper} & \multicolumn{3}{c}{aluminium}\\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}
+    $f$ & $\delta$ [\si{\micro m}] & $R_s$ [\si{m\ohm}] & $L_s$ [\si{pH}] & $\delta$ [\si{\micro m}] & $R_s$
+      [\si{m\ohm}] & $L_s$ [\si{pH}]\\
+    \midrule
+    \SI{1}{GHz}  & 2.09  & 8.25  & 1.31 & 2.58  & 10.19 & 1.62\\
+    \SI{10}{GHz} & 0.661 & 26.1  & 0.415 & 0.816 & 32.2  & 0.513\\
+    \SI{20}{GHz} & 0.467 & 36.9  & 0.294 & 0.577 & 45.6  & 0.363\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{example}[A crude estimate of the resistance of a strip]\label{ex:sk-crude}
+  A copper strip of width $w = \SI{1}{mm}$ carries a current at \SI{10}{GHz}. If all of its current flowed on one
+  face in a uniform layer one skin depth thick, its resistance per unit length would be that of $1/w = 1000$ squares in
+  parallel per metre:
+  \[
+    R\approx\frac{R_s}{w} = \frac{\SI{26.1e-3}{\ohm}}{\SI{1e-3}{m}} = \SI{26.1}{\ohm/m}.
+  \]
+  The DC resistance of the same strip, \SI{35}{\micro m} thick, is $1/(\sigma wt) = \SI{0.49}{\ohm/m}$: the skin
+  effect has multiplied it by $t/\delta = 53$. The ground plane adds its own share. \Cref{sec:sk-microstrip} computes
+  the real value, \SI{28.0}{\ohm/m} for strip and ground together: the estimate is in the right range, but for the
+  wrong reasons, as we will see (the strip carries current on all its faces, the ground current spreads wider than
+  the strip).
+\end{example}
+
+\subsection{When is a surface a half-space?}
+
+The half-space result applies to a real conductor when three conditions hold. The conductor must be good,
+$\sigma\gg\omega\varepsilon$, which for metals is always true below the infrared. It must be thick compared with
+$\delta$, so that the current has died out before it reaches the other side: a \SI{35}{\micro m} copper trace is
+thick enough above about \SI{100}{MHz} ($t>5\delta$). And its surface must be flat on the scale of $\delta$: radii of
+curvature, corners and roughness must be much larger than $\delta$. The first two are usually satisfied in signal
+integrity; the third fails at the corners of every rectangular trace and on rough copper. When all three hold, the
+whole metal can be replaced by the boundary condition $E_{\mathrm{tan}} = Z_s J_s$ on its surface; this is the
+surface-impedance (Leontovich) condition that the three-dimensional solver uses for lossy waveguide walls in
+Chapter~7. In this chapter we will do better: we mesh the inside of the conductors, so corners and thin conductors are
+handled exactly.
+
+\begin{insummary}
+In a metal half-space the current density is $J_0\ee^{-(1+\jj)x/\delta}$: it decays by $\ee$ and lags one radian per
+skin depth $\delta = 1/\sqrt{\pi f\mu\sigma}$ (\SI{0.66}{\micro m} for copper at \SI{10}{GHz}). The surface impedance
+$Z_s = (1+\jj)/(\sigma\delta)$ has a resistance $R_s = 1/(\sigma\delta)$, that of a uniform layer one skin depth
+thick, and an equal internal reactance, $L_s = \mu\delta/2$. $R_s$ is the Joule loss, $L_s$ the magnetic energy inside
+the metal.
+\end{insummary}
+
+%======================================================================================================================
+\section{The round wire, exactly}
+\label{sec:sk-wire}
+
+\subsection{Setting}
+
+The half-space has no size, so it cannot show the transition from DC, where the current fills the conductor, to
+high frequency, where it lives in the skin. The round wire can, and it is the one conductor of finite size whose
+skin effect has an exact solution. It will be our reference for the finite element code (check 3).
+
+A straight wire of radius $a$ and conductivity $\sigma$ carries a current $I$ along $z$. The return current flows far
+away, or on a coaxial shield; either way the field around the wire is the same by symmetry. Everything depends on the
+radius $r$ only: $\Ev = E_z(r)\,\zh$, $\Jv = \sigma E_z(r)\,\zh$, and the magnetic field circles the axis,
+$\Hv = H_\varphi(r)\,\hat{\vec\varphi}$ (\cref{fig:sk-wireprofile}a).
+
+\subsection{Bessel's equation}
+
+In polar coordinates the Laplacian of a function of $r$ alone is $\frac1r\frac{\dd}{\dd r}\bigl(r\frac{\dd}{\dd
+r}\bigr)$, so the diffusion equation \eqref{eq:sk-diffusion} becomes
+\begin{equation}
+  \frac1r\frac{\dd}{\dd r}\left(r\frac{\dd E_z}{\dd r}\right) + k^2E_z = 0,
+  \qquad k^2 = -\jj\omega\mu\sigma .
+  \label{eq:sk-bessel}
+\end{equation}
+We have written the equation in the form of a Helmholtz equation, with a complex \enquote{wavenumber squared}
+$k^2$, because in this form it is Bessel's equation of order zero. Its two independent solutions are $J_0(kr)$ and
+$Y_0(kr)$, the Bessel functions of the first and second kind \parencite[ch.~10]{DLMF2010}. The second one is
+infinite at $r = 0$, so inside the wire
+\begin{equation}
+  E_z(r) = C\,J_0(kr),
+  \label{eq:sk-Ez}
+\end{equation}
+with a constant $C$ fixed by the current.
+
+\subsection{Choosing the square root}
+
+\Cref{eq:sk-bessel} fixes $k^2$, not $k$. With $-\jj = \ee^{-\jj\pi/2}$, the two roots are
+\[
+  k = \pm\frac{1-\jj}{\delta}\qquad\text{(check: } (1-\jj)^2 = -2\jj,\text{ so } k^2 = -2\jj/\delta^2 = -\jj\omega\mu\sigma\text{)}.
+\]
+For the wire the choice does not matter: $J_0$ is an even function, so $J_0(-kr) = J_0(kr)$, and the final impedance
+formula below is also even in $k$. The code uses $k = (1-\jj)/\delta$, with $\Imag k<0$. With this root, $J_0(kr)$
+grows towards the surface like $\ee^{r/\delta}$ when $a\gg\delta$ (because $J_0(z)$ grows as $\ee^{\abs{\Imag z}}$),
+which is the half-space decay $\ee^{-(a-r)/\delta}$ seen from the surface inwards. Readers used to the physics
+convention $\ee^{-\mathrm{i}\omega t}$ will see $k = (1+\mathrm i)/\delta$ in other books: replacing $\jj$ by
+$-\mathrm i$ maps one onto the other (\cref{ch:si}).
+
+\subsection{The magnetic field and the current}
+
+Faraday's law gives the magnetic field. For a field $E_z(r)\zh$, the curl has only an azimuthal component,
+$(\curl\Ev)_\varphi = -\dd E_z/\dd r$, and $\curl\Ev = -\jj\omega\mu\Hv$ gives
+\begin{equation}
+  H_\varphi(r) = \frac{1}{\jj\omega\mu}\frac{\dd E_z}{\dd r} = -\frac{C\,k}{\jj\omega\mu}J_1(kr)
+  = \frac{\sigma C}{k}\,J_1(kr),
+  \label{eq:sk-Hphi}
+\end{equation}
+where we used $J_0' = -J_1$ and then $\jj\omega\mu = -k^2/\sigma$. It is worth checking the sign at low frequency,
+where the answer is known. For small arguments $J_1(z)\approx z/2$, so $H_\varphi\approx\sigma Cr/2$; and Ampère's law
+for a uniform current density $\sigma C$ gives $2\pi rH_\varphi = \sigma C\pi r^2$, the same thing.
+
+Ampère's law on the circle $r = a$ gives the total current:
+\[
+  I = 2\pi a\,H_\varphi(a) = \frac{2\pi a\sigma C}{k}\,J_1(ka) .
+\]
+
+\subsection{The internal impedance}
+
+Now we need a definition. The \emph{internal impedance} per unit length of the wire is
+\begin{equation}
+  Z_{\mathrm{int}} = \frac{E_z(a)}{I} = \frac{k\,J_0(ka)}{2\pi a\sigma\,J_1(ka)} ,
+  \qquad R = \Real Z_{\mathrm{int}},\quad L_{\mathrm{int}} = \frac{\Imag Z_{\mathrm{int}}}{\omega} .
+  \label{eq:sk-Zint}
+\end{equation}
+Why the field at the surface? Because of Poynting's theorem. The power that flows into one metre of wire through its
+surface is the flux of the complex Poynting vector $\tfrac12\Ev\times\Hv^*$ through the cylinder $r = a$. There
+$\Ev\times\Hv^* = E_zH_\varphi^*\,(\zh\times\hat{\vec\varphi}) = -E_zH_\varphi^*\,\hat{\vec r}$ points inwards, so the
+inward flux over the circumference $2\pi a$ is
+\[
+  \tfrac12E_z(a)H_\varphi^*(a)\,2\pi a = \tfrac12E_z(a)\,I^* = \tfrac12 Z_{\mathrm{int}}\abs{I}^2 .
+\]
+By Poynting's theorem this power is the time-averaged Joule loss inside the wire plus $2\jj\omega$ times the
+time-averaged magnetic energy inside the wire. So $R = \Real Z_{\mathrm{int}}$ is the loss and $\omega L_{\mathrm{int}}$ the
+stored energy, both of the field \emph{inside} the conductor, exactly as for the half-space. The field outside the wire
+contributes the external inductance of \cref{ch:static}, which depends on where the return current flows; the internal
+impedance does not.
+
+\Cref{fig:sk-wire} plots $R/R_0$ and $L_{\mathrm{int}}/L_0$ against $a/\delta$, normalised to their DC values
+$R_0$ and $L_0$ derived next. The single parameter $a/\delta$ says everything: a thin wire at high frequency and a thick
+wire at low frequency have the same normalised impedance if their $a/\delta$ is the same.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.34\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=1.3]
+      \shade[inner color=conductor!30, outer color=sred!90] (0,0) circle (1.2);
+      \draw[thick] (0,0) circle (1.2);
+      \foreach \t in {0,45,...,315} \draw[sblue, thin, -{Stealth[length=1.2mm]}] (\t:1.33) arc (\t:\t+30:1.33);
+      \draw[thin] (0,0) circle (0.1); \fill (0,0) circle (0.03);
+      \draw[-{Stealth[length=1.2mm]}] (0,0) -- (-35:1.2) node[pos=0.6, above right, font=\scriptsize, inner sep=1pt] {$a$};
+      \draw[{Stealth[length=1mm]}-{Stealth[length=1mm]}] (150:0.85) -- (150:1.2);
+      \node[font=\scriptsize] at (150:0.68) {$\delta$};
+      \node[font=\scriptsize, sblue] at (60:1.62) {$H_\varphi$};
+      \node[font=\scriptsize] at (0,-1.55) {$J_z$ out of the page};
+    \end{tikzpicture}
+    \caption{Cross-section.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.62\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[width=\linewidth, height=0.62\linewidth, grid=major, xlabel={radius $r/a$},
+          ylabel={$\abs{J_z(r)}/\abs{J_z(a)}$}, xmin=0, xmax=1, ymin=0, ymax=1.05, legend pos=north west,
+          legend style={font=\scriptsize}, legend cell align=left]
+        \addplot[sgray, thick] table[x=r, y=J1] {../figures/data/ch05_wire_profile.dat};
+        \addlegendentry{$a/\delta = 1$}
+        \addplot[sblue, thick] table[x=r, y=J3] {../figures/data/ch05_wire_profile.dat};
+        \addlegendentry{$a/\delta = 3$}
+        \addplot[sred, thick] table[x=r, y=J10] {../figures/data/ch05_wire_profile.dat};
+        \addlegendentry{$a/\delta = 10$}
+        \addplot[sred, densely dashed, domain=0:1, samples=60] {exp(-10*(1-x))};
+        \addlegendentry{$\ee^{-(a-r)/\delta}$, $a/\delta = 10$}
+      \end{axis}
+    \end{tikzpicture}
+    \caption{Current density amplitude, exact.}
+  \end{subfigure}
+  \caption{The round wire. (a) Current along $z$ concentrated under the surface (shading), magnetic field circling
+    the axis. (b) Amplitude of the current density $\abs{J_0(kr)/J_0(ka)}$ for three values of $a/\delta$: nearly
+    uniform at $a/\delta = 1$, confined to a skin at $a/\delta = 10$, where it follows the half-space decay (dashed)
+    within a few skin depths of the surface. Data: \code{book/scripts/ch05\_wire.py}.}
+  \label{fig:sk-wireprofile}
+\end{figure}
+
+\subsection{The DC limit}
+
+At low frequency $ka$ is small and we can expand the Bessel functions in their power series
+$J_0(z) = 1 - z^2/4 + z^4/64 - \dots$ and $J_1(z) = z/2 - z^3/16 + z^5/384 - \dots$. Dividing the two series (we
+write the result; \cref{ex:sk-dc} asks you to check it),
+\[
+  \frac{J_0(z)}{J_1(z)} = \frac2z - \frac z4 - \frac{z^3}{96} + \Order(z^5) .
+\]
+Insert $z = ka$ in \cref{eq:sk-Zint}, one term at a time:
+\begin{itemize}
+  \item the first term gives $\dfrac{k}{2\pi a\sigma}\cdot\dfrac{2}{ka} = \dfrac{1}{\sigma\pi a^2} = R_0$, the DC
+    resistance;
+  \item the second gives $-\dfrac{k}{2\pi a\sigma}\cdot\dfrac{ka}{4} = -\dfrac{k^2}{8\pi\sigma} = \jj\omega\dfrac{\mu}{8\pi}$,
+    a purely inductive term, since $k^2 = -\jj\omega\mu\sigma$;
+  \item the third gives a real correction, $R_0(a/\delta)^4/48$, using $k^4 = -(\omega\mu\sigma)^2 = -4/\delta^4$.
+\end{itemize}
+So, at low frequency,
+\begin{equation}
+  R\approx R_0\left(1 + \frac{1}{48}\left(\frac a\delta\right)^4\right),\qquad
+  L_{\mathrm{int}}\approx L_0 = \frac{\mu}{8\pi} .
+  \label{eq:sk-dc}
+\end{equation}
+Two facts stand out. The resistance starts \emph{flat}: it rises only with the fourth power of $a/\delta$, so at
+$a/\delta = 1$ it is up by only $2\%$. And the internal inductance at DC is $\mu/(8\pi) = \SI{50}{nH/m}$ for
+any non-magnetic round wire, whatever its radius. We can confirm the second fact from the energy. A uniform current
+gives, by Ampère's law, $H_\varphi = Ir/(2\pi a^2)$ inside the wire, and the time-averaged magnetic energy per unit
+length is
+\[
+  W_m = \frac\mu4\int_0^a\left(\frac{Ir}{2\pi a^2}\right)^2 2\pi r\,\dd r = \frac{\mu I^2}{8\pi a^4}\cdot\frac{a^4}{4}
+  = \frac14\cdot\frac{\mu}{8\pi}\,I^2 ,
+\]
+which is $\tfrac14L_0I^2$ with $L_0 = \mu/(8\pi)$, as it should be.
+
+\subsection{The high-frequency limit}
+
+At high frequency $\abs{ka}$ is large and we need the large-argument behaviour of the Bessel functions. For a
+complex argument $z$ with $\Imag z\to-\infty$ (our case), each $J_n(z)$ is dominated by a growing exponential
+\parencite[\S10.17]{DLMF2010}:
+\[
+  J_n(z)\approx\frac{1}{\sqrt{2\pi z}}\,\ee^{\jj(z - n\pi/2 - \pi/4)}\left(1 + \jj\,\frac{4n^2-1}{8z}\right) .
+\]
+In the ratio $J_0/J_1$ the common factor cancels; the phases differ by $\ee^{\jj\pi/2} = \jj$, and the correction
+factors give $(1 - \jj/(8z))/(1 + 3\jj/(8z))\approx 1 - \jj/(2z)$. Hence
+\[
+  \frac{J_0(z)}{J_1(z)}\approx\jj\left(1 - \frac{\jj}{2z}\right) = \jj + \frac{1}{2z} .
+\]
+Inserting this in \cref{eq:sk-Zint} with $\jj k = (1+\jj)/\delta$:
+\begin{equation}
+  Z_{\mathrm{int}}\approx\frac{1+\jj}{2\pi a\,\sigma\delta} + \frac{1}{4\pi a^2\sigma}
+  = R_0\left[(1+\jj)\frac{a}{2\delta} + \frac14\right] .
+  \label{eq:sk-hf}
+\end{equation}
+The leading term is easy to read: $1/(2\pi a\sigma\delta) = R_s/(2\pi a)$ is the surface resistance spread over the
+circumference, that is, the DC resistance of a thin tube of thickness $\delta$. Resistance and internal reactance are
+equal, as for the half-space. In terms of the normalised quantities of \cref{fig:sk-wire},
+\[
+  \frac{R}{R_0}\approx\frac{a}{2\delta} + \frac14,\qquad \frac{L_{\mathrm{int}}}{L_0}\approx\frac{2\delta}{a}.
+\]
+(The second follows from $\omega L_{\mathrm{int}}\approx R_0a/(2\delta)$ and $R_0/(\omega L_0) = 4\delta^2/a^2$.) The resistance
+grows as $a/\delta\propto\sqrt f$; the internal inductance shrinks as $1/\sqrt f$, because the field inside the
+metal is confined to an ever thinner layer.
+
+The constant $\tfrac14$ is a curvature correction, and a picture explains it. The current layer is not at radius
+$a$ but slightly inside, at a mean radius of about $a - \delta/2$, so the effective tube has area
+$2\pi(a - \delta/2)\delta$ instead of $2\pi a\delta$. Its resistance is larger by the factor $1/(1 - \delta/(2a))
+\approx 1 + \delta/(2a)$, which turns $a/(2\delta)$ into $a/(2\delta) + \tfrac14$. The picture is heuristic; the
+expansion above is the proof. The script \code{ch05\_wire.py} confirms both asymptotes: at $a/\delta = 20$ the exact
+values are $R/R_0 = 10.2547$ (asymptote $10.25$) and $L_{\mathrm{int}}/L_0 = 0.09995$ (asymptote $0.1$).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.78\linewidth, height=0.5\linewidth, xlabel={$a/\delta$}, ylabel={normalised to the DC value},
+        xmin=0, xmax=40, ymin=0, ymax=21, legend pos=outer north east, legend style={font=\scriptsize},
+        legend cell align=left]
+      \addplot[sblue, thick] table[x=ad, y=R] {../figures/data/ch05_wire_exact.dat};
+      \addlegendentry{$R/R_0$, exact}
+      \addplot[sblue, only marks, mark=*, mark size=1.6pt] table[x=ad, y=R] {../figures/data/ch05_wire_fem.dat};
+      \addlegendentry{$R/R_0$, FEM}
+      \addplot[black, densely dashed] table[x=ad, y=Rasym, restrict x to domain=3:40] {../figures/data/ch05_wire_exact.dat};
+      \addlegendentry{$a/(2\delta) + 1/4$}
+      \addplot[sred, thick] table[x=ad, y expr=20*\thisrow{L}] {../figures/data/ch05_wire_exact.dat};
+      \addlegendentry{$20\,L_{\mathrm{int}}/L_0$, exact}
+      \addplot[sred, only marks, mark=square*, mark size=1.5pt] table[x=ad, y expr=20*\thisrow{L}] {../figures/data/ch05_wire_fem.dat};
+      \addlegendentry{$20\,L_{\mathrm{int}}/L_0$, FEM}
+      \addplot[black, densely dotted] table[x=ad, y expr=20*\thisrow{Lasym}, restrict x to domain=2:40] {../figures/data/ch05_wire_exact.dat};
+      \addlegendentry{$20\cdot2\delta/a$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Internal impedance of a round copper wire ($a = \SI{0.5}{mm}$) against $a/\delta$; $a/\delta = 1$ at
+    \SI{17.5}{kHz}, $a/\delta = 40$ at \SI{28}{MHz}. Solid: the exact Bessel formula \eqref{eq:sk-Zint}; black dashed and dotted: the
+    high-frequency asymptotes \eqref{eq:sk-hf}; marks: the finite element solution of \cref{sec:sk-discrete} on the
+    finest mesh of check 3 (\num{171532} nodes), which lies on the exact curves to within $10^{-3}$ everywhere. The
+    inductance is multiplied by 20 to share the axis. Data: \code{book/scripts/ch05\_wire.py}.}
+  \label{fig:sk-wire}
+\end{figure}
+
+\subsection{Why the slope stays below one half}
+
+On a log-log plot of $R$ against $f$, a pure $\sqrt f$ law is a straight line of slope $\tfrac12$. The plan of the
+project asks the code to reproduce this slope (check 4). But \cref{eq:sk-hf} says that $R$ is $\sqrt f$ \emph{plus a
+constant}, so the slope is always a little smaller. Write $x = a/\delta$, which is proportional to $\sqrt f$, so that
+$\dd\ln f = 2\,\dd\ln x$. Then
+\[
+  \frac{\dd\ln R}{\dd\ln f} = \frac12\,\frac{\dd\ln(x/2 + 1/4)}{\dd\ln x} = \frac12\cdot\frac{x/2}{x/2 + 1/4}
+  = \frac{1}{2}\cdot\frac{1}{1 + 1/(2x)}\approx\frac12 - \frac{\delta}{4a} .
+\]
+The deficit $\delta/(4a)$ vanishes only as $a/\delta\to\infty$. Over the range $a/\delta = 20$ to $40$ used by check
+4, it is about $0.009$: the exact least-squares slope over that range is $0.4910$, not $0.5$. \Cref{fig:sk-slope}
+shows the local slope of the exact solution. It rises from zero at DC (where $R$ is flat), passes through a small
+bump of $0.445$ near $a/\delta\approx3$, where the resistance is in full transition, and from $a/\delta\approx5$ on
+approaches $\tfrac12$ from below, following $\tfrac12 - \delta/(4a)$ closely. It never exceeds $\tfrac12$. A measured slope of exactly $0.5$ on a finite range would therefore be
+a mild sign of error, not of success; the honest test compares the computed slope with the slope of the exact solution
+over the same range (\cref{sec:sk-verification}).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{semilogxaxis}[sifem, width=0.7\linewidth, height=0.42\linewidth, xlabel={$a/\delta$},
+        ylabel={$\dd\ln R/\dd\ln f$}, xmin=0.3, xmax=60, ymin=0, ymax=0.66, fixed log x, xtick={0.3,1,3,10,30},
+        legend pos=south east, legend style={font=\scriptsize}, legend cell align=left]
+      \addplot[sblue, thick] table[x=ad, y=slope, restrict x to domain=-1.21:4.1] {../figures/data/ch05_wire_exact.dat};
+      \addlegendentry{exact (Bessel)}
+      \addplot[sred, densely dashed] table[x=ad, y=slopeasym, restrict x to domain=0.69:4.1] {../figures/data/ch05_wire_exact.dat};
+      \addlegendentry{$\tfrac12 - \delta/(4a)$}
+      \addplot[black, thin] coordinates {(0.3,0.5) (60,0.5)};
+      \addplot[sgray!60, line width=4pt, opacity=0.7] coordinates {(20,0.55) (40,0.55)};
+      \node[font=\scriptsize, anchor=south] at (axis cs:28,0.565) {check 4};
+    \end{semilogxaxis}
+  \end{tikzpicture}
+  \caption{Local slope of $R(f)$ on log-log axes for the round wire, from the exact solution. After the transition
+    it approaches $\tfrac12$ from below as $\tfrac12 - \delta/(4a)$ (dashed); it equals
+    $0.491$ over the range $20\le a/\delta\le40$ of check 4 (grey bar). Data: \code{book/scripts/ch05\_wire.py}.}
+  \label{fig:sk-slope}
+\end{figure}
+
+\begin{example}[A copper wire of radius \SI{0.5}{mm}]\label{ex:sk-wire}
+  With $\sigma = \SI{5.8e7}{S/m}$ and $a = \SI{0.5}{mm}$: $R_0 = 1/(\sigma\pi a^2) = \SI{21.95}{m\ohm/m}$ and
+  $L_0 = \SI{50}{nH/m}$. The skin depth equals the radius ($a/\delta = 1$) at $f = 1/(\pi\mu_0\sigma a^2) =
+  \SI{17.5}{kHz}$, and $a/\delta = 20$ at \SI{7.0}{MHz}. At \SI{1}{MHz}, $a/\delta = 7.6$ and the exact formula gives
+  $R = \SI{88.8}{m\ohm/m}$ ($4.05R_0$; the asymptote $a/(2\delta) + \tfrac14 = 4.03$ is already close) and
+  $L_{\mathrm{int}} = \SI{13.2}{nH/m}$. At \SI{1}{GHz}, $a/\delta = 239$, $R = \SI{2.63}{\ohm/m} = 120R_0$ and
+  $L_{\mathrm{int}} = \SI{0.42}{nH/m}$, less than $1\%$ of its DC value. For comparison, the external inductance of the
+  same wire inside a \SI{50}{\ohm} air coax ($b/a = 2.3$) is $(\mu_0/2\pi)\ln(b/a) = \SI{167}{nH/m}$: at gigahertz
+  frequencies the internal inductance is a small correction to $L$, while $R$ is the whole conductor loss.
+\end{example}
+
+\begin{insummary}
+The round wire is solved exactly by $E_z = C J_0(kr)$, $k = (1-\jj)/\delta$, giving $Z_{\mathrm{int}} = kJ_0(ka)/(2\pi
+a\sigma J_1(ka))$, which is the loss plus $\jj\omega$ times the magnetic energy inside the wire. At DC, $R = R_0$ (flat
+to order $(a/\delta)^4$) and $L_{\mathrm{int}} = \mu/8\pi$; at high frequency, $R/R_0 = a/(2\delta) + \tfrac14$ and
+$\omega L_{\mathrm{int}} = R_0a/(2\delta)$. The constant $\tfrac14$ keeps the log-log slope below $\tfrac12$ by
+$\delta/(4a)$.
+\end{insummary}
+
+%======================================================================================================================
+\section{The eddy-current problem in a cross-section}
+\label{sec:sk-formulation}
+
+\subsection{What changes from the round wire}
+
+For the wire, symmetry reduced everything to one ordinary differential equation. A rectangular strip over a ground
+plane has no such symmetry: the current density depends on both coordinates of the cross-section, and it is
+different in the strip and in the ground. We need a partial differential equation on the whole cross-section, with
+the currents of the conductors as the data. This section derives it in four steps; the next one discretises it.
+
+Throughout, the line is uniform along $z$, the cross-section is much smaller than the wavelength (the quasi-static
+assumption of \cref{ch:static}), the currents flow along $z$ only, and all materials are non-magnetic. Inside the
+conductors we use the magneto-quasi-static equations \eqref{eq:sk-mqs}; outside them (air, substrate) there is no
+current and the magnetic field is that of magnetostatics, exactly as for the external inductance in \cref{ch:static}.
+
+\subsection{Step 1: the vector potential and Ampère's law}
+
+As in \cref{ch:static}, a magnetic field that lies in the cross-section and does not depend on $z$ can be written
+with a single scalar function, the $z$ component $A(x,y)$ of the vector potential:
+\[
+  \Bv = \curl(A\zh) = \left(\frac{\partial A}{\partial y},\ -\frac{\partial A}{\partial x}\right),
+  \qquad \Hv = \nu\Bv,\quad \nu = \frac1\mu .
+\]
+The field lines of $\Bv$ are the level lines of $A$. The $z$ component of Ampère's law $\curl\Hv = \Jv$ is
+$\partial_xH_y - \partial_yH_x = J_z$. Substituting $H_x = \nu\partial_yA$ and $H_y = -\nu\partial_xA$,
+\begin{equation}
+  -\divg(\nu\grad A) = J_z\qquad\text{in the whole cross-section.}
+  \label{eq:sk-ampere}
+\end{equation}
+In \cref{ch:static} the right-hand side was zero outside the conductors and the conductors were perfect, so $A$ was
+simply constant on each of them. Now the current flows \emph{inside} the conductors, \cref{eq:sk-ampere} holds there
+too, and we must say what $J_z$ is.
+
+\subsection{Step 2: Faraday's law and Ohm's law}
+
+Faraday's law $\curl\Ev = -\jj\omega\Bv = -\jj\omega\curl(A\zh)$ says that $\Ev + \jj\omega A\zh$ has zero curl, so it
+is the gradient of a scalar potential: $\Ev = -\jj\omega A\zh - \grad\phi$. Its $z$ component is
+\[
+  E_z = -\jj\omega A - \frac{\partial\phi}{\partial z} .
+\]
+Inside conductor $k$, of conductivity $\sigma_k$, Ohm's law gives the current density
+\begin{equation}
+  J_z = \sigma_k\bigl(-\jj\omega A + u_k\bigr),\qquad u_k = -\frac{\partial\phi}{\partial z} .
+  \label{eq:sk-ohm}
+\end{equation}
+The two terms have clear meanings. The term $u_k$ is the field applied along the conductor by whatever drives the
+line: a voltage gradient. The term $-\jj\omega A$ is the field \emph{induced} by the changing magnetic flux, Lenz's
+law in a formula. Where $A$ is large (in the middle of a conductor, surrounded by flux) the induced field opposes the
+applied one, and the current is small; this is the skin effect.
+
+\subsection{Step 3: why \texorpdfstring{$u_k$}{u\_k} is one number per conductor}
+
+This step is the one that makes the problem well posed, and it deserves care. The current inside a conductor flows
+along $z$; it has no transverse component. By Ohm's law the transverse electric field inside the conductor is
+therefore zero. That field is $-\gradt\phi$ (the vector potential has no transverse component), so $\phi$ does not
+vary across the conductor's cross-section: at each $z$, $\phi$ has a single value $\phi_k(z)$ over the whole of
+conductor $k$. (Physically, tiny surface charges arrange themselves so that this is true.) Its derivative along $z$,
+$u_k = -\dd\phi_k/\dd z$, is therefore also one number for the whole cross-section of the conductor. It is the
+\emph{voltage drop per unit length} along conductor $k$, in volts per metre.
+
+The total axial field $E_z = -\jj\omega A + u_k$ is \emph{not} uniform: its induced part varies across the conductor.
+Different conductors are separate bodies and have different potentials, so there is one unknown $u_k$ per conductor.
+At DC, $\omega = 0$, \cref{eq:sk-ohm} gives $J_z = \sigma_ku_k$, uniform, which is the textbook DC current
+distribution.
+
+\subsection{Step 4: imposing the currents}
+
+The transmission-line equations need the impedance $Z$ in $-\dd V/\dd z = ZI$, so we prescribe the currents and
+compute the voltage drops. The net current of conductor $k$ is the integral of \cref{eq:sk-ohm} over its
+cross-section $\Omega_k$:
+\begin{equation}
+  \int_{\Omega_k}\sigma_k\bigl(-\jj\omega A + u_k\bigr)\,\dd A = I_k,\qquad k = 1,\dots,N_c .
+  \label{eq:sk-constraint}
+\end{equation}
+This adds one equation per conductor, which balances the one extra unknown $u_k$ per conductor. Using the total
+current as the forcing term, rather than an unknown source current density, is the formulation of
+\textcite{Konrad1982}. The complete problem is: find $A$ and $u_1,\dots,u_{N_c}$ such that
+\begin{equation}
+  \left\{
+  \begin{aligned}
+    -\divg(\nu\grad A) + \jj\omega\sigma A &= \sigma u_k && \text{in conductor } k,\\
+    -\divg(\nu\grad A) &= 0 && \text{outside the conductors},\\
+    \textstyle\int_{\Omega_k}\sigma_k(u_k - \jj\omega A)\,\dd A &= I_k && k = 1,\dots,N_c,\\
+    A &= 0 && \text{on the outer boundary}.
+  \end{aligned}
+  \right.
+  \label{eq:sk-strong}
+\end{equation}
+Inside a conductor the equation is the diffusion equation of \cref{sec:sk-why} written for $A$, with a uniform source
+$\sigma u_k$. Across interfaces $A$ and the tangential magnetic field $\nu\,\partial A/\partial n$ are continuous, as
+in magnetostatics.
+
+\subsection{The outer boundary}
+
+The last line of \cref{eq:sk-strong} needs a word, because the real line is open. Two settings are used in this
+book (\cref{fig:sk-domains}).
+
+\emph{A wire in a circle.} For the round wire we set $A = 0$ on a circle $r = b$ around it. By symmetry the field
+between $a$ and $b$ is $H_\varphi = I/(2\pi r)$ at every frequency, and $A = 0$ on the circle with nothing outside means
+that the field jumps to zero across $r = b$: the circle carries a uniform return current $-I$, like an ideal lossless
+coax shield. The external inductance is then exactly $(\mu_0/2\pi)\ln(b/a)$, and the internal impedance is unaffected.
+
+\emph{A line with its return conductor in a box.} For the microstrip, the ground plane is meshed as a conductor and
+carries $-I$, so the net current of the cross-section is zero. Far away the field is that of a line dipole, decaying as
+$1/r^2$, and the magnetic energy outside a box of size $R$ decays as $1/R^2$, the same argument as for the
+capacitance in \cref{ch:fem-static}. A box of \SI{50}{mm} around a \SI{1}{mm} strip with $A = 0$ on its walls is
+then an accurate stand-in for the open space. (An isolated wire with no return in the model would not work: its
+energy, and hence its external inductance, grows logarithmically with the box.)
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.36\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=1.0]
+      \fill[dielectric] (0,0) circle (1.6);
+      \draw[sred, line width=1pt] (0,0) circle (1.6);
+      \fill[conductor!40] (0,0) circle (0.8);
+      \draw (0,0) circle (0.8);
+      \draw[-{Stealth[length=1.1mm]}] (0,0) -- (35:0.8) node[pos=0.55, above left, font=\scriptsize, inner sep=1pt] {$a$};
+      \draw[-{Stealth[length=1.1mm]}] (0,0) -- (200:1.6) node[pos=0.8, above, font=\scriptsize] {$b$};
+      \node[font=\scriptsize] at (0,-0.4) {wire, $I$};
+      \node[font=\scriptsize] at (0,1.15) {air};
+      \node[font=\scriptsize, sred, align=center] at (0,-2.0) {$A = 0$: ideal return sheet, $-I$};
+    \end{tikzpicture}
+    \caption{Round wire (check 3).}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.6\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=1.0]
+      \fill[dielectric] (-3.2,-1.4) rectangle (3.2,2.0);
+      \fill[substrate] (-3.2,0) rectangle (3.2,0.6);
+      \fill[conductor!40] (-1.9,-0.12) rectangle (1.9,0);
+      \fill[conductor!40] (-0.35,0.6) rectangle (0.35,0.72);
+      \draw (-1.9,-0.12) rectangle (1.9,0) (-0.35,0.6) rectangle (0.35,0.72);
+      \draw[sred, line width=1pt] (-3.2,-1.4) rectangle (3.2,2.0);
+      \node[font=\scriptsize] at (0,1.0) {strip, $+I$};
+      \node[font=\scriptsize] at (0,-0.4) {ground plane (finite), $-I$};
+      \node[font=\scriptsize] at (2.5,0.3) {substrate};
+      \node[font=\scriptsize] at (-2.4,1.5) {air};
+      \node[font=\scriptsize] at (-2.4,-1.0) {air};
+      \node[font=\scriptsize, sred, anchor=north] at (0,-1.45) {$A = 0$ on the box walls (\SI{50}{mm} square)};
+    \end{tikzpicture}
+    \caption{Microstrip with its ground (check 4).}
+  \end{subfigure}
+  \caption{The two computational domains (not to scale). Conductors are meshed and carry imposed net currents; the
+    outer boundary has $A = 0$. (a) A circle around a wire acts as a lossless return sheet. (b) With the return
+    conductor inside the model, the net current is zero and the far field decays fast, so a box much larger than the
+    line suffices; air is also meshed below the ground plane.}
+  \label{fig:sk-domains}
+\end{figure}
+
+\begin{insummary}
+In a cross-section, $\Bv = \curl(A\zh)$ and $-\divg(\nu\grad A) = J_z$. Inside conductor $k$, $J_z = \sigma_k(u_k -
+\jj\omega A)$: an applied voltage drop $u_k$, uniform over the conductor because the transverse field vanishes there,
+minus the induced field $\jj\omega A$. One constraint per conductor imposes its net current $I_k$; $A = 0$ on the
+outer boundary, which is either an ideal return sheet (wire) or a distant box (line with its return conductor).
+\end{insummary}
+
+%======================================================================================================================
+\section{Weak form and the bordered linear system}
+\label{sec:sk-discrete}
+
+\subsection{The weak form}
+
+We follow \cref{ch:fem-static} step by step; only the equation is new. Multiply the first two lines of
+\cref{eq:sk-strong} by a test function $v$ that vanishes on the outer boundary, integrate over the cross-section, and
+integrate the term $-\divg(\nu\grad A)$ by parts with Green's formula, region by region. As in \cref{ch:fem-static},
+three things happen: the term $\int\nu\grad A\cdot\grad v\,\dd A$ appears; the boundary terms on the outer boundary
+vanish because $v = 0$ there; and the terms on the interfaces between regions cancel because the tangential
+magnetic field $\nu\,\partial A/\partial n$ is continuous (the interface condition is natural, exactly as the
+continuity of $\varepsilon\,\partial\phi/\partial n$ was for the capacitance). What remains is
+\begin{equation}
+  \int\nu\grad A\cdot\grad v\,\dd A + \jj\omega\int\sigma A\,v\,\dd A - \sum_{k=1}^{N_c}u_k\int_{\Omega_k}\sigma_k\,v\,\dd A = 0
+  \quad\text{for every } v ,
+  \label{eq:sk-weak}
+\end{equation}
+where $\sigma$ is zero outside the conductors, so the second integral covers the conductors only. The constraints
+\eqref{eq:sk-constraint} are already integrals and stay as they are:
+\begin{equation}
+  G_ku_k - \jj\omega\int_{\Omega_k}\sigma_kA\,\dd A = I_k,\qquad G_k = \sigma_k\abs{\Omega_k} .
+  \label{eq:sk-weakc}
+\end{equation}
+The number $G_k$ is the DC conductance of conductor $k$ times one metre (its inverse is the DC resistance per unit
+length).
+
+\subsection{Three matrices}
+
+We approximate $A$ by continuous piecewise linear functions on a triangle mesh, $A_h = \sum_nA_n\lambda_n$, with the
+hat functions $\lambda_n$ of \cref{ch:fem-static}, and take $v = \lambda_m$ for every node $m$ not on the outer
+boundary. Each integral of \cref{eq:sk-weak,eq:sk-weakc} becomes a matrix or a vector.
+
+\emph{The stiffness matrix} $K_{mn} = \int\nu\grad\lambda_m\cdot\grad\lambda_n\,\dd A$ is the matrix of
+\cref{ch:fem-static} with the permittivity $\varepsilon$ replaced by the reluctivity $\nu = 1/\mu_0$: same hat
+gradients, same element matrix $\nu_T\abs T\grad\lambda_i\cdot\grad\lambda_j$, same assembly.
+
+\emph{The mass matrix} $M_{mn} = \int\sigma\lambda_m\lambda_n\,\dd A$ is new. On one triangle $T$ the integral of a
+product of two hat functions is a classical formula, $\int_T\lambda_i\lambda_j\,\dd A = \abs T(1+\delta_{ij})/12$
+(\cref{ex:sk-mass}), so the element mass matrix is
+\begin{equation}
+  \Mat M^T = \frac{\sigma_T\abs T}{12}\begin{pmatrix}2 & 1 & 1\\ 1 & 2 & 1\\ 1 & 1 & 2\end{pmatrix}.
+  \label{eq:sk-mass}
+\end{equation}
+Unlike the stiffness matrix, it scales with the area of the triangle and all its entries are positive. It is non-zero
+only on the triangles of the conductors.
+
+\emph{The load vectors} $b_{k,m} = \int_{\Omega_k}\sigma_k\lambda_m\,\dd A$, one column per conductor, collected in the
+matrix $\Mat B = [\vec b_1\ \cdots\ \vec b_{N_c}]$. On a triangle, $\int_T\lambda_i\,\dd A = \abs T/3$: each vertex
+receives a third of $\sigma_T\abs T$. Summing all entries of $\vec b_k$ gives $\sigma_k\abs{\Omega_k} = G_k$, and the
+integral $\int_{\Omega_k}\sigma_kA_h\,\dd A$ in the constraint is exactly $\vec b_k^\T\vec A$.
+
+\subsection{The bordered system}
+
+With these matrices, the equation \eqref{eq:sk-weak} for each free node and the constraint \eqref{eq:sk-weakc} for
+each conductor form one linear system for the nodal values $\vec A$ and the voltage drops $\vec u$:
+\begin{equation}
+  \begin{pmatrix} \Mat K + \jj\omega\Mat M & -\Mat B\\ -\jj\omega\Mat B^\T & \operatorname{diag}(\vec G)\end{pmatrix}
+  \begin{pmatrix}\vec A\\ \vec u\end{pmatrix} = \begin{pmatrix}\vec 0\\ \vec I\end{pmatrix} .
+  \label{eq:sk-bordered}
+\end{equation}
+It is called a \emph{bordered} system: a large sparse block for $\vec A$ (one row per node, about seven non-zeros
+per row), bordered by $N_c$ extra rows and columns, one per conductor. The border columns $\vec b_k$ are dense over the
+nodes of conductor $k$. For a microstrip $N_c = 2$ (strip and ground) and the mesh has about $10^5$ nodes, so the
+border is two columns against a hundred thousand rows.
+
+The voltage drops $u_k$ act like Lagrange multipliers: they are the \enquote{price}, in volts per metre, of forcing the
+current $I_k$ through conductor $k$. At $\omega = 0$ the system decouples: the second row gives $u_k = I_k/G_k$
+(Ohm's law for the whole conductor) and the first row then gives the magnetostatic $A$ of a uniform current.
+
+\subsection{Solving it: block elimination}
+
+We solve \cref{eq:sk-bordered} by eliminating $\vec A$, a block version of Gaussian elimination. Write $\Mat S =
+\Mat K + \jj\omega\Mat M$ (restricted to the free nodes). It is sparse and complex symmetric ($\Mat S = \Mat S^\T$,
+not Hermitian), and invertible because $A$ is fixed on the outer boundary. The first block row says
+$\Mat S\vec A = \Mat B\vec u$, so
+\begin{equation}
+  \vec A = \Mat X\vec u,\qquad \Mat X = \Mat S^{-1}\Mat B,
+  \label{eq:sk-X}
+\end{equation}
+which costs one sparse LU factorisation of $\Mat S$ and $N_c$ triangular solves, one per column of $\Mat B$. Inserting
+$\vec A$ in the second block row gives a small dense system for the voltage drops:
+\begin{equation}
+  \Mat Y\vec u = \vec I,\qquad \Mat Y = \operatorname{diag}(\vec G) - \jj\omega\Mat B^\T\Mat S^{-1}\Mat B .
+  \label{eq:sk-schur}
+\end{equation}
+The $N_c\times N_c$ matrix $\Mat Y$ is the \emph{Schur complement} of $\Mat S$ in the bordered matrix. It has a
+physical meaning: it maps voltage drops to currents, so it is the admittance matrix of the conductors per unit length,
+with the return through the outer boundary, and its inverse is their impedance matrix. At DC, $\Mat Y =
+\operatorname{diag}(\vec G)$: each conductor is a resistor. As the frequency rises, the term
+$-\jj\omega\Mat B^\T\Mat S^{-1}\Mat B$ adds the inductive coupling of all the current filaments, which is what pushes
+the current to the surfaces.
+
+The elimination keeps the expensive step, the sparse factorisation, on the symmetric matrix $\Mat S$ alone, for which
+standard sparse LU codes (SuperLU through SciPy) work well; the dense border columns never enter the factorisation.
+In the code \code{EddySolver.solve}, $\Mat S$ is multiplied by $\mu_0$ before factorisation so that its entries are of
+order one, and the residuals of both block rows are computed and reported after the solve.
+
+\begin{insummary}
+The weak form adds to the stiffness matrix of \cref{ch:fem-static} (with $\nu$ for $\varepsilon$) a mass matrix
+$\sigma_T\abs T(1+\delta_{ij})/12$ on the conductor triangles and one load column $\vec b_k$ per conductor. Together
+with the current constraints this is a bordered system. Eliminating $\vec A = \Mat S^{-1}\Mat B\vec u$ leaves the
+$N_c\times N_c$ admittance matrix $\Mat Y = \operatorname{diag}(\vec G) - \jj\omega\Mat B^\T\Mat S^{-1}\Mat B$, at the
+cost of one sparse LU per frequency.
+\end{insummary}
+
+%======================================================================================================================
+\section{From the solution to \texorpdfstring{$R$}{R} and \texorpdfstring{$L$}{L}}
+\label{sec:sk-impedance}
+
+\subsection{From the voltage drops}
+
+Take a signal conductor $s$ and its return conductor $g$ (the ground), and impose $I_s = \SI{1}{A}$, $I_g =
+\SI{-1}{A}$. The line voltage is the potential difference $V = \phi_s - \phi_g$, so
+\[
+  -\frac{\dd V}{\dd z} = -\frac{\dd\phi_s}{\dd z} + \frac{\dd\phi_g}{\dd z} = u_s - u_g .
+\]
+The telegrapher equation $-\dd V/\dd z = ZI$ with $I = \SI{1}{A}$ then gives directly
+\begin{equation}
+  Z = R + \jj\omega L = u_s - u_g .
+  \label{eq:sk-Zu}
+\end{equation}
+With several signal conductors, imposing \SI{1}{A} on each in turn (returning in the ground) gives the columns of
+the impedance matrix: $Z_{kl} = u_k^{(l)} - u_g^{(l)}$. Without a return conductor in the model (the wire), the return
+is the outer boundary and $Z = u$.
+
+\subsection{From loss and energy}
+
+The half-space taught us that the real part of an impedance is a loss and the imaginary part a stored energy.
+The same is true here, and it gives a second way to compute $R$ and $L$. Take the conjugate of the constraint,
+$I_k^* = \int_{\Omega_k}J_z^*\,\dd A$, multiply by $u_k$ and sum over conductors:
+\[
+  \sum_ku_kI_k^* = \int_{\text{cond}}u\,J_z^*\,\dd A ,
+\]
+where $u$ stands for $u_k$ in conductor $k$. By \cref{eq:sk-ohm}, $u = J_z/\sigma + \jj\omega A$ inside the
+conductors, so
+\[
+  \sum_ku_kI_k^* = \int_{\text{cond}}\frac{\abs{J_z}^2}{\sigma}\,\dd A + \jj\omega\int A\,J_z^*\,\dd A .
+\]
+In the last integral we may integrate over the whole cross-section, since $J_z = 0$ outside the conductors. Replace
+$J_z^*$ by $-\divg(\nu\grad A^*)$ (Ampère's law, conjugated) and integrate by parts once more; the boundary term
+vanishes because $A = 0$ on the outer boundary, and $\int A\,(-\divg\nu\grad A^*) = \int\nu\abs{\grad A}^2$. Hence
+\begin{equation}
+  \sum_ku_kI_k^* = \int_{\text{cond}}\frac{\abs{J_z}^2}{\sigma}\,\dd A + \jj\omega\int\nu\abs{\grad A}^2\,\dd A
+  = 2P + 4\jj\omega W_m ,
+  \label{eq:sk-power}
+\end{equation}
+with $P$ the time-averaged Joule loss and $W_m$ the time-averaged magnetic energy per unit length ($\abs{\grad A} =
+\abs{\Bv}$). This is Poynting's theorem for the cross-section. For $I_s = 1$, $I_g = -1$ the left-hand side is $u_s -
+u_g = Z$, and comparing real and imaginary parts,
+\begin{equation}
+  \boxed{\;R = \int_{\text{cond}}\frac{\abs{J_z}^2}{\sigma}\,\dd A,\qquad
+  L = \int\nu\abs{\grad A}^2\,\dd A\qquad(\text{for } \abs I = \SI{1}{A}).\;}
+  \label{eq:sk-RL}
+\end{equation}
+For the discrete solution the same three steps can be done with the matrices of \cref{eq:sk-bordered} instead of the
+integrals, and they are exact, because the same $\Mat B$, $\vec G$ and $\Mat M$ appear in both block rows. So the two
+computations of $Z$, from voltage drops and from loss and energy, agree to round-off on every mesh. Check 3 confirms
+it to $2\times10^{-13}$; it is a test of the implementation (a wrong sign or a missing factor in one block would break
+it), not of the accuracy. The code computes $R$ from the loss, which is a sum of positive terms and is the
+numerically safer choice, as \cref{sec:sk-float} will show.
+
+\subsection{Internal and external inductance}
+
+The energy integral in \cref{eq:sk-RL} can be split by region: the part inside the conductors is the internal
+inductance $L_{\mathrm{int}}$, the part in the air and the dielectric is the external inductance $L_{\mathrm{ext}}$.
+As the frequency grows and the skin depth becomes small compared with the conductors, the field is expelled from the
+metal, $L_{\mathrm{int}}$ falls as $1/\sqrt f$, and $L_{\mathrm{ext}}$ approaches the perfect-conductor inductance
+$L = \mu_0\varepsilon_0C_0^{-1}$ of \cref{ch:static}. The eddy-current solver thus contains the static result as its
+high-frequency limit, and \cref{sec:sk-microstrip} checks that it does.
+
+\subsection{The internal impedance of an isolated wire}
+
+The round wire raises a practical question. The total impedance $Z = u/I$ that the solver returns includes the
+external inductance between the wire and the return circle, $(\mu_0/2\pi)\ln(b/a) = \SI{138.6}{nH/m}$ for $b = 2a$,
+which depends on the arbitrary choice of $b$. We want the internal impedance $Z_{\mathrm{int}}$ of
+\cref{eq:sk-Zint}, which does not. There are two ways to get it.
+
+The first is to subtract: $L_{\mathrm{int}} = \Imag(u/I)/\omega - (\mu_0/2\pi)\ln(b/a)$. This is legitimate, since the
+field between $a$ and $b$ is known exactly. But it subtracts a large number from another large number. At
+$a/\delta = 20$, $L_{\mathrm{int}} = \SI{5}{nH/m}$, nearly thirty times smaller than the external term, so the small
+relative discretisation error of the total is multiplied by thirty in the difference.
+
+The second is to use Poynting's theorem on the surface $r = a$ instead of the outer boundary. The derivation of
+\cref{sec:sk-wire} showed that $Z_{\mathrm{int}}\abs I^2$ is the loss plus $\jj\omega$ times (twice the time-averaged
+energy, i.e.) $\int\nu\abs{\grad A}^2$ \emph{inside the wire}. So we take
+\[
+  R = \int_{\text{wire}}\frac{\abs{J_z}^2}{\sigma}\,\dd A,\qquad
+  L_{\mathrm{int}} = \int_{\text{wire}}\nu\abs{\grad A}^2\,\dd A ,
+\]
+integrals over the triangles of the wire only, which never involve the external field. This is what check 3 uses. On
+its finest mesh, the largest error of $L_{\mathrm{int}}$ over all frequencies is $3.2\times10^{-4}$ from the energy
+inside the wire, against $1.4\times10^{-3}$ by subtraction: four times less accurate, as expected.
+
+\begin{insummary}
+The impedance comes out of the solution in two ways that agree to round-off: from the voltage drops, $Z = u_s - u_g$,
+and from Poynting's theorem, $R = \int\abs{J}^2/\sigma$ (loss) and $L = \int\nu\abs{\grad A}^2$ (magnetic energy). The
+energy splits into internal and external inductance; the external part tends to the static $L$ at high frequency.
+For an isolated wire, the internal impedance is taken from the field inside the wire, which avoids subtracting a large
+external inductance.
+\end{insummary}
+
+%======================================================================================================================
+\section{Meshing for the skin depth}
+\label{sec:sk-mesh}
+
+\subsection{How small must the elements be?}
+
+The current density decays across a layer of a few skin depths. A piecewise linear function can follow
+$\ee^{-(1+\jj)x/\delta}$ only if the elements are a fraction of $\delta$ thick in the direction across the layer. How
+large is the error for a given ratio $h/\delta$? The argument is the one of \cref{ch:fem-static}, with $\delta$ playing
+the role of the length scale of the solution. The P1 interpolant of a function that varies on the scale $\delta$ has a
+gradient error of relative size $h/\delta$. Both $R$ and $L$ are energies (\cref{eq:sk-RL}), and for energies the
+Galerkin method squares the error: we expect
+\begin{equation}
+  \frac{\abs{R_h - R}}{R}\approx c_R\left(\frac h\delta\right)^2,\qquad
+  \frac{\abs{L_{\mathrm{int},h} - L_{\mathrm{int}}}}{L_{\mathrm{int}}}\approx c_L\left(\frac h\delta\right)^2,
+  \label{eq:sk-hdelta}
+\end{equation}
+with constants $c_R$, $c_L$ that theory does not give. The round wire measures them. \Cref{fig:sk-meshconv}a plots
+the error of every finite element value of check 3 (four meshes, twelve frequencies) against $h_{\mathrm{surf}}/\delta$,
+where $h_{\mathrm{surf}}$ is the element size at the surface. When the skin is resolved by only a few elements
+($h_{\mathrm{surf}}/\delta>0.2$), all points collapse onto one curve, and
+\[
+  c_R\approx0.05,\qquad c_L\approx0.08\text{ to }0.11 .
+\]
+This gives a practical rule: $h = \delta/2$ gives about $1.3\%$ on $R$, $h = \delta/4$ about $0.3\%$, and $h =
+\delta/8$ about $0.08\%$. At small $h/\delta$ (low frequency, where the skin is thick compared with the elements) the
+points leave the curve and level off: the error there is no longer controlled by the skin but by the rest of the mesh
+and by the polygonal approximation of the circle.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=19mm}, width=0.47\linewidth, height=0.42\linewidth,
+        grid=major, legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[xmode=log, ymode=log, xlabel={$h_{\mathrm{surf}}/\delta$}, ylabel={relative error},
+          ymin=1e-8, ymax=0.1, xmin=1e-3, xmax=1, legend pos=south east, title={\footnotesize (a) error against $h/\delta$}]
+        \addplot[sblue, only marks, mark=*, mark size=1.2pt] table[x=hd, y=eR] {../figures/data/ch05_wire_hdelta.dat};
+        \addlegendentry{$R$}
+        \addplot[sred, only marks, mark=square, mark size=1.3pt] table[x=hd, y=eL] {../figures/data/ch05_wire_hdelta.dat};
+        \addlegendentry{$L_{\mathrm{int}}$}
+        \addplot[black, thin, domain=0.02:0.6] {0.05*x^2};
+        \addlegendentry{$0.05\,(h/\delta)^2$}
+      \nextgroupplot[xmode=log, ymode=log, xlabel={$h_{\mathrm{surf}}/a$}, ylabel={max.\ relative error, DC to $a/\delta = 20$},
+          x dir=reverse, ymin=1e-4, ymax=5e-2, legend pos=north east, title={\footnotesize (b) refinement},
+          xtick={0.003125,0.00625,0.0125,0.025}, xticklabels={$\frac1{320}$,$\frac1{160}$,$\frac1{80}$,$\frac1{40}$},
+          minor xtick={}]
+        \addplot[sblue, thick, mark=*] table[x=h, y=eR] {../figures/data/ch05_wire_conv.dat};
+        \addlegendentry{$R$}
+        \addplot[sred, thick, mark=square*] table[x=h, y=eL] {../figures/data/ch05_wire_conv.dat};
+        \addlegendentry{$L_{\mathrm{int}}$}
+        \addplot[black, thin, domain=0.0031:0.025] {0.013*(x/0.025)^2};
+        \addlegendentry{slope 2}
+        \addplot[black, densely dashed, thin] coordinates {(0.0031,1e-2) (0.025,1e-2)};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Accuracy of the eddy-current solution for the round copper wire of check 3 ($a = \SI{0.5}{mm}$, meshes
+    graded towards $r = a$ with surface sizes $h_{\mathrm{surf}} = a/40, a/80, a/160, a/320$). (a) The error of each
+    value, at each frequency and on each mesh, against the number of skin depths per element; where the skin is
+    resolved by a few elements the errors follow $c\,(h/\delta)^2$ with $c\approx0.05$ for $R$ and $0.08$--$0.11$ for
+    $L_{\mathrm{int}}$. (b) The largest error over the frequencies from DC to $a/\delta = 20$ against the surface mesh
+    size: second order (local orders 1.90--2.01); dashed: the target $10^{-2}$. Data: \code{book/scripts/ch05\_wire.py},
+    the same meshes and frequencies as \code{check\_03\_round\_wire.py}.}
+  \label{fig:sk-meshconv}
+\end{figure}
+
+\subsection{Thin across, long along}
+
+The resolution is needed only \emph{across} the layer. Along the surface the current varies on the scale of the
+conductor (the strip width, the wire circumference), which is a thousand times larger than $\delta$ at gigahertz
+frequencies. An isotropic mesh, with triangles of the same size in all directions, wastes most of its elements. A
+rough count shows how much: at \SI{20}{GHz} with $h = \delta/8 = \SI{0.06}{\micro m}$, one layer of isotropic
+triangles along the \SI{2}{mm} perimeter of the strip and the \SI{25}{mm} top face of the ground plane would
+already contain some $10^5$ to $10^6$ elements, and a dozen layers are needed.
+
+The code uses two kinds of meshes that are fine only where it matters.
+
+\emph{The graded round-wire mesh} (\code{mesh2d.round\_wire}) is a Gmsh mesh whose target size is
+$h_{\mathrm{surf}} + g\,\abs{r - a}$: equal to $h_{\mathrm{surf}}$ on the wire surface and growing linearly, at the rate
+$g$, towards the centre of the wire and towards the return circle. The size at the surface is isotropic, but the
+growth keeps the total number of nodes moderate: from \num{2969} nodes for $h_{\mathrm{surf}} = a/40$ to
+\num{171532} for $a/320$.
+
+\emph{The tensor-product grid} of the microstrip (\code{mesh2d.strip\_over\_ground}) uses no mesh generator. A
+one-dimensional grid of $x$ coordinates is graded towards the two side faces of the strip, a grid of $y$ coordinates
+towards the four horizontal conductor faces (bottom and top of the ground plane, bottom and top of the strip); each
+rectangle of the product grid is cut into two right triangles. Elements are thin across a face and long along it: on
+the book's mesh (\code{refine}${}=\tfrac12$, \num{97350} nodes, $295\times330$ grid lines) the smallest spacing is
+$\delta(\SI{20}{GHz})/4 = \SI{0.12}{\micro m}$ and the largest aspect ratio of a triangle is several thousand. There
+are 44 grid lines across the \SI{35}{\micro m} thickness of the strip and 131 across its width.
+
+Are such needles acceptable? For linear triangles, yes, provided that no angle approaches \ang{180}: the
+interpolation error is controlled by the largest angle of the triangle, not the smallest
+\parencite{BabuskaAziz1976}. Right triangles have a largest angle of exactly \ang{90} whatever their aspect ratio,
+so the interpolation estimate holds with a constant independent of the stretching, and the convergence of the
+microstrip values under refinement (\cref{sec:sk-verification}) confirms it.
+
+\begin{insummary}
+$R$ and $L$ are energies, so their error is $c\,(h/\delta)^2$ with $h$ the element size across the skin; the round
+wire measures $c\approx0.05$ for $R$ and about $0.1$ for $L_{\mathrm{int}}$, so $h = \delta/4$ gives a few parts per
+thousand. The refinement is needed only across the layers: a graded Gmsh mesh for the wire, and an anisotropic
+tensor grid of right triangles for rectangles, which P1 tolerates because no angle exceeds \ang{90}.
+\end{insummary}
+
+%======================================================================================================================
+\section{A microstrip with a thick strip and a finite ground}
+\label{sec:sk-microstrip}
+
+\subsection{The line}
+
+We now apply the solver to the line of \cref{fig:sk-overview}, the one of check 4: a copper strip $w = \SI{1}{mm}$
+wide and $t = \SI{35}{\micro m}$ thick on an FR-4-like substrate ($h = \SI{0.5}{mm}$, $\epsr = 4.4$, $\tand = 0.02$),
+over a copper ground plane \SI{25}{mm} wide and \SI{35}{\micro m} thick, in a \SI{50}{mm} box with $A = 0$ on its
+walls. The strip carries \SI{1}{A}, the ground $-\SI{1}{A}$. The figures of this section come from
+\code{book/scripts/ch05\_microstrip.py} on the tensor grid with \code{refine}${}=\tfrac12$ (\num{97350} nodes); the
+numbers quoted for the line parameters come from check 4, whose sweep uses the next finer grid
+(\code{refine}${}=\tfrac14$, \num{385140} nodes). The two differ by $0.4\%$ in $R$ and $0.1\%$ in $L$ at
+\SI{20}{GHz}, which is invisible in the plots.
+
+The skin effect in this line is not one transition but several, each at its own frequency. We follow them from DC
+upwards, looking at where the current flows (\cref{fig:sk-sheet,fig:sk-maps}) and at what it does to $R$ and $L$
+(\cref{fig:sk-rl}).
+
+\subsection{DC: the current fills both conductors}
+
+At DC the current density is uniform in each conductor, and the resistance is that of two resistors in series:
+\[
+  R_{\mathrm{DC}} = \frac{1}{\sigma wt} + \frac{1}{\sigma w_gt_g} = \SI{0.4926}{\ohm/m} + \SI{0.0197}{\ohm/m}
+  = \SI{0.5123}{\ohm/m} .
+\]
+The finite element value agrees to $1.6\times10^{-14}$: the rectangles are meshed exactly and a uniform current is
+represented exactly by P1, so only round-off remains (sub-check 04.4). The ground plane, 25 times wider than the strip,
+contributes only $4\%$. The inductance, however, is large, \SI{584}{nH/m}, twice its high-frequency value: the return
+current is spread over the full \SI{25}{mm} of the ground plane, so the current loop encloses magnetic flux over a
+wide region.
+
+\subsection{Kilohertz to megahertz: the ground current gathers under the strip}
+
+The first thing to change is not the current in the strip but the current in the ground. Between about \SI{10}{kHz}
+and \SI{1}{MHz} the inductance falls from \SI{571}{} to \SI{312}{nH/m} and the ground resistance rises sixfold, from
+\SI{0.020}{} to \SI{0.130}{\ohm/m}, while the skin depth (\SI{66}{\micro m} at \SI{1}{MHz}) is still larger than the
+copper thickness. This is the proximity effect of \cref{sec:sk-why}, acting \emph{sideways} in the plane. A return
+path far from the strip encloses more flux than one directly under it, so it has more inductance; as soon as the
+reactance of these paths exceeds their resistance, the current moves to the path of least inductance, under the
+strip. Because the ground plane is wide, its paths have a large inductance relative to their small resistance, and the
+transition happens at low frequency.
+
+\Cref{fig:sk-sheet}b shows this redistribution through the \emph{sheet current} $K(x) = \int J_z\,\dd y$, the current
+per unit width integrated over the thickness of the conductor, normalised by $I/w$. At \SI{10}{kHz} the ground current
+is still broad (under the strip $\abs K = 0.067\,I/w$, not far from the uniform value $w/w_g = 0.04$). From \SI{1}{MHz}
+on, it is concentrated under the strip and hardly changes any more. For perfect conductors this distribution can be
+computed by the method of images: a ribbon of uniform current $I/w$ at height $h$ above a perfect plane induces the
+sheet current
+\begin{equation}
+  K(x) = -\frac{I}{\pi w}\left[\arctan\frac{x + w/2}{h} - \arctan\frac{x - w/2}{h}\right]
+  \label{eq:sk-image}
+\end{equation}
+(\cref{ex:sk-image}), which is $-I/(2w)$ under the centre and falls as $1/x^2$ far away. The computed ground current
+follows it closely; it is a little lower under the centre ($0.44$ against $0.5$) and a little higher on the sides,
+because the current in the strip is not uniform but concentrated at its edges, as we see next.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=17mm}, width=0.47\linewidth, height=0.44\linewidth,
+        grid=major, ymode=log, legend style={font=\scriptsize}, legend cell align=left, unbounded coords=jump]
+      \nextgroupplot[xlabel={$x/w$}, ylabel={$\abs{K}\,w/I$}, ymode=linear, xmin=-0.5, xmax=0.5, ymin=0, ymax=3,
+          title={\footnotesize (a) strip}, legend style={at={(0.5,0.97)}, anchor=north}, legend columns=2]
+        \addplot[sgray, thick, restrict x to domain=-0.492:0.492] table[x=x, y=s4] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{\SI{10}{kHz}}
+        \addplot[sgreen, thick, restrict x to domain=-0.492:0.492] table[x=x, y=s6] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{\SI{1}{MHz}}
+        \addplot[sblue, thick, restrict x to domain=-0.492:0.492] table[x=x, y=s9] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{\SI{1}{GHz}}
+        \addplot[sred, thick, restrict x to domain=-0.492:0.492] table[x=x, y=s10] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{\SI{20}{GHz}}
+      \nextgroupplot[xlabel={$x/w$}, ylabel={$\abs{K}\,w/I$}, xmin=-5, xmax=5, ymin=3e-3, ymax=1,
+          title={\footnotesize (b) ground plane}, legend pos=south east]
+        \addplot[sgray, thick] table[x=x, y=g4] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{\SI{10}{kHz}}
+        \addplot[sgreen, thick] table[x=x, y=g6] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{\SI{1}{MHz}}
+        \addplot[sblue, thick] table[x=x, y=g9] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{\SI{1}{GHz}}
+        \addplot[sred, thick, densely dashed] table[x=x, y=g10] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{\SI{20}{GHz}}
+        \addplot[black, thin, densely dotted] table[x=x, y=img] {../figures/data/ch05_ms_sheet.dat};
+        \addlegendentry{images, \eqref{eq:sk-image}}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Sheet current $\abs{K(x)} = \abs{\int J_z\,\dd y}$ across the conductors of the microstrip, normalised by
+    the mean value $I/w$ of the strip, at four frequencies. (a) Strip, shown up to \SI{8}{\micro m}
+    from the side faces (closer to them the column integral picks up the vertical skin of the side face itself):
+    uniform at \SI{10}{kHz}; from \SI{1}{GHz} on, about $0.66\,I/w$ in the middle and rising towards the edges. (b) Ground plane: from \SI{1}{MHz} on, the return current is
+    concentrated under the strip and close to the perfect-conductor image estimate (dotted; the curves for
+    \SI{1}{GHz} and \SI{20}{GHz} coincide). Data: \code{book/scripts/ch05\_microstrip.py}.}
+  \label{fig:sk-sheet}
+\end{figure}
+
+\subsection{Ten megahertz and above: skin effect across the thickness, and crowding at the edges}
+
+The skin depth of copper equals half the thickness, $\delta = t/2 = \SI{17.5}{\micro m}$, at \SI{14}{MHz}. Around this
+frequency the current starts to leave the middle of the copper and concentrate on the faces: in the strip, mainly on
+the bottom face, which looks at the ground, and in the ground, on the top face, which looks at the strip.
+\Cref{fig:sk-maps} shows the current density in the strip at three frequencies. At \SI{10}{MHz} ($\delta =
+\SI{21}{\micro m}$) it is still nearly uniform across the thickness, varying by less than a factor 10. At \SI{1}{GHz}
+($\delta = \SI{2.1}{\micro m}$) it lives in skins on all four faces, with a deep minimum in the middle. At \SI{20}{GHz}
+($\delta = \SI{0.47}{\micro m}$) the skins are so thin that on this scale they are lines along the faces, and the
+interior carries essentially nothing.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=1 by 3, vertical sep=9mm, xticklabels at=edge bottom},
+        width=0.86\linewidth, height=0.25\linewidth, scale only axis=false, enlargelimits=false, axis on top,
+        xmin=0, xmax=0.55, ymin=0, ymax=35, ylabel={$y$ [\si{\micro m}]}, ytick={0,17.5,35},
+        colormap/viridis, point meta min=-3, point meta max=3, xtick={0,0.1,...,0.5}, title style={font=\footnotesize, yshift=-1.5mm}]
+      \nextgroupplot[title={\SI{10}{MHz}, $\delta = \SI{20.9}{\micro m}$}]
+        \addplot graphics[xmin=0, xmax=0.55, ymin=0, ymax=35] {../figures/data/ch05_ms_J_10MHz.png};
+      \nextgroupplot[title={\SI{1}{GHz}, $\delta = \SI{2.09}{\micro m}$}, colorbar right,
+          colorbar style={ylabel={$\log_{10}(\abs{J}/J_{\mathrm{DC}})$}, ytick={-3,-2,...,3}, width=3mm}]
+        \addplot graphics[xmin=0, xmax=0.55, ymin=0, ymax=35] {../figures/data/ch05_ms_J_1GHz.png};
+      \nextgroupplot[title={\SI{20}{GHz}, $\delta = \SI{0.47}{\micro m}$}, xlabel={$x$ [\si{mm}] (strip centre at
+          $0$, edge at $0.5$)}]
+        \addplot graphics[xmin=0, xmax=0.55, ymin=0, ymax=35] {../figures/data/ch05_ms_J_20GHz.png};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Current density $\abs{J_z}$ in the right half of the strip, relative to the DC value $J_{\mathrm{DC}} =
+    I/(wt)$, on a logarithmic colour scale clipped at $10^{-3}$ and $10^3$; $y$ is measured from the bottom face of the
+    strip (the face that looks at the ground) and is stretched about 5 times relative to $x$. The white band beyond
+    $x = 0.5$ is air. At \SI{10}{MHz} the current is almost uniform; at \SI{1}{GHz} it lives in skins on all faces;
+    at \SI{20}{GHz} the skins are thinner than the line width of the picture except near the corner. The current
+    near the bottom face exceeds that near the top face (\cref{fig:sk-sheet}a gives the integrated values).
+    Picture: \code{book/scripts/ch05\_microstrip.py}.}
+  \label{fig:sk-maps}
+\end{figure}
+
+The skin is not uniform along the faces. \Cref{fig:sk-sheet}a shows that above \SI{1}{GHz} the sheet current in the
+middle of the strip settles at about $0.66\,I/w$ and rises towards the edges, to more than three times that value
+within the last \SI{1}{\percent} of the width; on top of this, the side faces and the corners carry a concentrated
+current of their own (\cref{fig:sk-maps}). This is \emph{current crowding} at the edges. Its origin is the
+same as that of the edge charge of \cref{ch:fem-static}: for perfect conductors, the surface current equals the
+tangential magnetic field, and the magnetic field near the corner of a thick strip is singular, like the electric
+field (it grows as $r^{-1/3}$ near a right-angled corner; Exercise~\ref{ex:fs-wedge} of \cref{ch:fem-static} gives the
+exponent). A real conductor cuts the singularity off at a distance of the order of $\delta$, so the peak moves towards
+the corner and grows as the frequency rises: at \SI{1}{GHz} the sheet current reaches its maximum about
+\SI{12}{\micro m} from the side face and then falls, while at \SI{20}{GHz} it is still rising \SI{3}{\micro m} from it
+(data file of \cref{fig:sk-sheet}). The crowding costs loss, because loss goes as the square of the current density.
+
+\subsection{Resistance and inductance against frequency}
+
+\Cref{fig:sk-rl} collects the result. The resistance (panel a) is flat up to about \SI{10}{kHz}, rises gently while the
+ground current gathers under the strip, and from about \SI{100}{MHz} on follows the $\sqrt f$ law of the skin effect:
+\SI{8.81}{\ohm/m} at \SI{1}{GHz}, \SI{27.9}{\ohm/m} at \SI{10}{GHz}, \SI{39.6}{\ohm/m} at \SI{20}{GHz}. The log-log slope
+over 5--20 GHz is $0.502$ in check 4 ($0.5045$ on the coarser grid of the figures), slightly \emph{above} $\tfrac12$,
+whereas for the round wire it stayed below. We do not have a proof of the reason; the growth of the edge peaks with
+frequency, described above, adds loss that a pure $\sqrt f$ law does not contain, and is a plausible candidate.
+
+The share of the two conductors settles at $75.7\%$ in the strip and $24.3\%$ in the ground above \SI{100}{MHz}. The
+ground carries the same current as the strip but spreads it over a width several times larger, so it dissipates less.
+\Cref{ex:sk-crude} estimated the strip alone at $R_s/w$; the computed strip part is smaller
+(\SI{21.2}{} against \SI{26.1}{\ohm/m} at \SI{10}{GHz}) because the strip carries current on all its faces, not only
+on the bottom one, while the ground adds \SI{6.8}{\ohm/m} that the estimate ignored. The total happens to be close to
+the estimate, which is why the estimate survives in practice; it should not be trusted for narrower strips.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=18mm}, width=0.47\linewidth, height=0.44\linewidth,
+        grid=major, xmode=log, xmin=1e3, xmax=3e10, xlabel={$f$ [\si{Hz}]}, legend style={font=\scriptsize},
+        legend cell align=left]
+      \nextgroupplot[ymode=log, ylabel={$R$ [\si{\ohm/m}]}, ymin=0.01, ymax=100, legend pos=north west,
+          title={\footnotesize (a) resistance}]
+        \addplot[black, thick] table[x=f, y=R] {../figures/data/ch05_ms_rl.dat};
+        \addlegendentry{total}
+        \addplot[sblue, thick, dashed] table[x=f, y=Rstrip] {../figures/data/ch05_ms_rl.dat};
+        \addlegendentry{strip}
+        \addplot[sred, thick, densely dotted] table[x=f, y=Rgnd] {../figures/data/ch05_ms_rl.dat};
+        \addlegendentry{ground}
+        \addplot[sgreen, thick, dashdotted, restrict x to domain=18.42:24.13] table[x=f, y=Rsw] {../figures/data/ch05_ms_rl.dat};
+        \addlegendentry{$R_s/w$}
+      \nextgroupplot[ylabel={$L$ [\si{nH/m}]}, ymin=250, ymax=620, legend pos=north east,
+          title={\footnotesize (b) inductance}]
+        \addplot[black, thick] table[x=f, y=L] {../figures/data/ch05_ms_rl.dat};
+        \addlegendentry{eddy-current FEM}
+        \addplot[sgreen, thick, densely dashed] coordinates {(1e3,287.788) (3e10,287.788)};
+        \addlegendentry{$L_{\mathrm{ext}}$, perfect conductors}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Series resistance and inductance per unit length of the microstrip of \cref{fig:sk-overview} (copper strip
+    and ground, both \SI{35}{\micro m}; ground \SI{25}{mm} wide), from DC (not shown on the log axis: $R =
+    \SI{0.512}{\ohm/m}$, $L = \SI{584}{nH/m}$) to \SI{20}{GHz}. (a) Total resistance and its split between strip and
+    ground (Joule loss in each conductor), with the crude estimate $R_s/w$. (b) Inductance: it falls as the ground
+    current gathers under the strip and the current leaves the conductor interiors, and approaches the
+    perfect-conductor value $\mu_0\varepsilon_0C_0^{-1}$ of \cref{ch:fem-static} (dashed). Data:
+    \code{book/scripts/ch05\_microstrip.py} (\code{refine}${}=\tfrac12$).}
+  \label{fig:sk-rl}
+\end{figure}
+
+The inductance (panel b) tells the same story from the side of the stored energy. It falls from \SI{584}{nH/m} at DC
+to \SI{312}{nH/m} at \SI{1}{MHz}, as the return current moves under the strip and the loop shrinks, then slowly to
+\SI{288.3}{nH/m} at \SI{20}{GHz}, as the field is expelled from the copper. The perfect-conductor inductance of the same
+cross-section, computed in \cref{ch:fem-static}'s way from the air-filled capacitance, is \SI{287.8}{nH/m}. The excess at
+\SI{20}{GHz}, \SI{0.55}{nH/m} on the finest grid of check 4, should be mostly internal inductance, which at high
+frequency equals $R/\omega$ (resistance and internal reactance are equal for a skin): $R/\omega = \SI{0.32}{nH/m}$.
+The remaining \SI{0.23}{nH/m}, less than $0.1\%$ of $L$, is the difference between the two models (the static one has an
+infinitely wide, perfect ground and grounded box walls; the eddy-current one a \SI{25}{mm} ground and $A = 0$ on its
+box) plus the discretisation errors of both. That the two independent solvers agree to $0.2\%$ is a useful
+consistency check, though not a verification.
+
+\subsection{The RLGC table}
+
+The line parameters of this microstrip, written by check 4 to \code{out/m1\_rlgc\_microstrip.csv}, are the input of the
+transmission-line and channel models of Chapter~9. $R(f)$ and $L(f)$ come from the eddy-current sweep (finest grid,
+45 frequencies from DC to \SI{20}{GHz}), $C$ and $G$ from the electrostatic solver of \cref{ch:fem-static} on the same
+cross-section with perfect conductors, $G$ scaled linearly with frequency (a constant loss tangent). \Cref{tab:sk-rlgc}
+lists a few rows, together with the impedance $Z_0 = \sqrt{(R + \jj\omega L)/(G + \jj\omega C)}$ and the attenuation
+$\alpha = \Real\sqrt{(R + \jj\omega L)(G + \jj\omega C)}$.
+
+\begin{table}[t]
+  \centering
+  \caption{RLGC table of the microstrip (check 4, \code{out/m1\_rlgc\_microstrip.csv}): $C = \SI{127.05}{pF/m}$ at all
+    frequencies. $\alpha$ is the total attenuation; $\alpha_c = R/(2\Real Z_0)$ and $\alpha_d = G\Real Z_0/2$ are its
+    low-loss conductor and dielectric parts, computed here from the table.}
+  \label{tab:sk-rlgc}
+  \small\setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{@{}rrrrrrrr@{}}
+    \toprule
+    $f$ [\si{GHz}] & $R$ [\si{\ohm/m}] & $L$ [\si{nH/m}] & $G$ [\si{mS/m}] & $Z_0$ [\si{\ohm}] & $\alpha$ [\si{dB/m}] &
+      $\alpha_c$ [\si{dB/m}] & $\alpha_d$ [\si{dB/m}]\\
+    \midrule
+    1  & 8.81  & 289.43 & 14.2  & $47.72 + 0.31\jj$ & 3.74  & 0.80 & 2.94\\
+    2  & 12.46 & 289.01 & 28.4  & $47.69 + 0.34\jj$ & 7.02  & 1.14 & 5.88\\
+    5  & 19.73 & 288.65 & 71.0  & $47.66 + 0.37\jj$ & 16.49 & 1.80 & 14.69\\
+    10 & 27.95 & 288.47 & 142.0 & $47.64 + 0.39\jj$ & 31.93 & 2.55 & 29.38\\
+    15 & 34.26 & 288.38 & 213.0 & $47.64 + 0.39\jj$ & 47.19 & 3.12 & 44.06\\
+    20 & 39.59 & 288.33 & 284.0 & $47.63 + 0.40\jj$ & 62.36 & 3.61 & 58.75\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Two remarks on the table. With a loss tangent of $0.02$ the dielectric dominates the attenuation by a factor of
+sixteen at \SI{20}{GHz}; on a low-loss laminate ($\tand\approx0.002$) the two would be comparable, and the conductor
+loss, increased further by roughness (\cref{sec:sk-limits}), would matter as much. And the impedance has a small
+positive imaginary part, because $R/(\omega L)$ and $G/(\omega C)$ are not equal: the line is not distortionless.
+
+\begin{insummary}
+The microstrip goes through several regimes: uniform current at DC ($R = \SI{0.512}{\ohm/m}$, exact); from
+\SI{10}{kHz} to \SI{1}{MHz} the ground current gathers under the strip (proximity), halving $L$; around \SI{14}{MHz}
+the skin becomes thinner than the copper; above \SI{100}{MHz}, $R\propto\sqrt f$ with current crowding at the strip
+edges, \SI{39.6}{\ohm/m} at \SI{20}{GHz}, three quarters of it in the strip. $L$ tends to the perfect-conductor value
+plus a small internal part. On FR-4 the dielectric still dominates the attenuation.
+\end{insummary}
+
+%======================================================================================================================
+\section{A lesson in floating point: sub-check 4.5}
+\label{sec:sk-float}
+
+This section tells the story of a test that failed for a reason unrelated to electromagnetism. It is included because
+the same trap waits in every solver that imposes a small quantity through a balance of large ones, and because the
+way it was found is as instructive as the cure.
+
+\subsection{The test}
+
+\Cref{sec:sk-impedance} showed that the two computations of $Z$, from the voltage drops and from loss plus energy,
+agree for the discrete solution up to round-off. Sub-check 4.5 tests this on the microstrip, at four frequencies up to
+\SI{20}{GHz}, on all three grids, with the target $\abs{Z_u - Z_{\mathrm{energy}}}/\abs Z < 10^{-10}$; for the
+round wire (check 3) the same identity holds to $2\times10^{-13}$. On its first run the microstrip gave $1.2\times10^{-9}$
+at \SI{20}{GHz}: twelve times over the target. The target was not changed. The question was what \enquote{round-off}
+means here.
+
+\subsection{A first guess, tested and refuted}
+
+The first hypothesis, proposed by the orchestrating agent of the project, was the most natural one: round-off in the
+evaluation of the energy $\vec A^\T\Mat K\vec A$, a sum of some $10^6$ products of mixed signs. It makes a clear
+prediction: evaluating the energy more accurately must reduce the discrepancy. So the energy and the loss were
+recomputed element by element, in long double precision (64-bit mantissa instead of 53), directly from the geometry,
+without the assembled float64 matrices (\code{bilinear\_impedance\_elementwise}). The discrepancy stayed at
+$1.2\times10^{-9}$, to all printed digits. The hypothesis was wrong: the error was not in the evaluation of the
+identity but in the solution it was evaluated on.
+
+\subsection{The real cause: a balance of large numbers}
+
+The cause is in the current constraint \eqref{eq:sk-weakc},
+\[
+  G_ku_k - \jj\omega\,\vec b_k^\T\vec A = I_k .
+\]
+At high frequency, deep inside the copper the current density $\sigma(u_k - \jj\omega A)$ is almost zero (we saw
+$10^{-7}J_{\mathrm{DC}}$ in \cref{fig:sk-maps}): the applied field $u_k$ and the induced field $\jj\omega A$ almost
+cancel at every interior point. The two terms of the constraint are the integrals of these two fields over the whole
+conductor, so each is large, and their difference, the current, is small. The script of this chapter measures, at
+\SI{20}{GHz} on the strip, $\abs{G_su_s} = \abs{\jj\omega\vec b_s^\T\vec A} = \SI{7.1e4}{A}$ for a current of
+\SI{1}{A}, and \SI{5.0e4}{A} on the ground: about five digits cancel. (The module docstring and \code{RESULTS.md} quote
+about \SI{2e9}{A} for these terms, nine cancelling digits; that figure is not reproduced by the measurement, but the
+mechanism and the cure below are the same.)
+
+A second, milder cancellation sits on top. The resistance is the real part of $Z = u_s - u_g$, and at \SI{20}{GHz}
+$\abs Z\approx\omega L = \SI{3.6e4}{\ohm/m}$ while $R = \SI{40}{\ohm/m}$: $R$ is a part in a thousand of $Z$. An
+error that is small relative to $\abs Z$ is a thousand times larger relative to $R$.
+
+Now follow the rounding errors. The matrices $\Mat K$, $\Mat M$ and $\Mat B$ are assembled in float64, so each entry is
+the exact element sum perturbed by a relative error of about $10^{-16}$. The LU solve then returns, to working accuracy,
+the solution of this \emph{perturbed} problem. In the constraint row, perturbations of relative size $10^{-16}$ in
+terms of size $7\times10^4$ are absolute errors of order $10^{-11}$ in a current of \SI{1}{A}; accumulated over
+the $10^5$ entries of each sum and amplified by the factor of a thousand in $\Real Z$, this is consistent with the observed
+discrepancy of $10^{-10}$ to $10^{-9}$ relative to $\abs Z$, which is $10^{-7}$ to $10^{-6}$ relative to $R$. The
+identity, evaluated exactly, measures how far the computed solution is from the solution of the \emph{exact} discrete
+problem, and the cancellation makes that distance visible. No amount of accuracy in evaluating the identity, and no
+additional solve with the same rounded matrices, can remove it.
+
+\subsection{The cure: mixed-precision iterative refinement}
+
+The remedy is a classical one \parencite[ch.~12]{Higham2002}. Given an approximate solution $(\vec A,\vec u)$:
+\begin{enumerate}
+  \item compute the residual of both block rows of \cref{eq:sk-bordered} in long double, from the element matrices
+    and the geometry (never from the float64-assembled matrices, which carry the very errors we want to remove);
+  \item solve for a correction with the existing float64 factorisation of $\Mat S$ and the small matrix $\Mat Y$;
+  \item add the correction, keeping $\vec A$ and $\vec u$ in long double; repeat.
+\end{enumerate}
+The factorisation is only an approximate inverse of the exact discrete operator, but a very good one, so each step
+gains several digits; the precision of the final answer is set by the precision of the residual. Two steps
+(\code{EddySolver.solve(..., refine=2)}) bring the identity from $1.2\times10^{-9}$ to $3.7\times10^{-12}$ over all
+grids and frequencies of check 4, and sub-check 4.5 passes with its original target. On the book's grid at \SI{20}{GHz}
+the script of this chapter sees the same: $1.2\times10^{-10}$ before refinement, $4.1\times10^{-12}$ after.
+
+\subsection{What it changed, and what it did not}
+
+The change in $R$ itself is tiny. Before refinement the resistance from the voltage drops was
+\SI{39.743775}{\ohm/m} and from the Joule loss \SI{39.743779}{\ohm/m} (book grid, \SI{20}{GHz}); after refinement the
+voltage-drop value moved to \SI{39.743779}{\ohm/m}, and the loss value did not move at all. The loss, a sum of
+positive terms, was the accurate one from the start, and it is the one the code reports. The relative change, about
+$10^{-7}$ here and $10^{-6}$ on the finest grid, is thousands of times smaller than the discretisation error of $R$
+(the change between the two finest grids at \SI{20}{GHz} is $3.8\times10^{-3}$). The RLGC table is therefore unaffected,
+and frequency sweeps run without refinement; it is needed only to verify the identity to round-off.
+
+Three lessons are worth keeping. A small quantity imposed through a balance of large ones inherits the rounding of
+the large ones; look for such balances when an identity fails at the $10^{-9}$ level. A hypothesis about round-off makes
+predictions and can be tested; this one was tested and refuted with a single extra computation. And when two formulas for the same quantity
+disagree, the one built from positive terms (here the loss) is usually the one to trust.
+
+\begin{insummary}
+Sub-check 4.5 (voltage drops versus loss plus energy, $<10^{-10}$) first failed at $1.2\times10^{-9}$. Recomputing the
+energy in long double changed nothing, refuting the guess of round-off in the evaluation. The cause is a cancellation:
+at \SI{20}{GHz} the current constraint balances two terms of $\SI{7e4}{A}$ to impose \SI{1}{A}, and $R$ is a part in a
+thousand of $\abs Z$, so float64 rounding of the assembled matrices shows. Mixed-precision iterative refinement fixes it
+($3.7\times10^{-12}$); the reported $R$, from the loss, changes by only $10^{-6}$.
+\end{insummary}
+
+%======================================================================================================================
+\section{What the model leaves out}
+\label{sec:sk-limits}
+
+\subsection{Surface roughness}
+
+The most important omission in practice is roughness. The copper foil of a circuit board is deliberately roughened
+so that it adheres to the laminate; the peaks and valleys of its surface are of the order of a micrometre, more on
+standard foils, less on \enquote{low-profile} ones. Once the skin depth is comparable with the roughness (above a
+gigahertz or so for copper, \cref{tab:sk-numbers}), the current must follow the bumps of the surface, the path is
+longer, and the loss rises above the smooth-surface value computed in this chapter.
+
+The classical correction multiplies the smooth-surface resistance by a factor that depends on the ratio of the
+root-mean-square roughness $\Delta$ to the skin depth,
+\begin{equation}
+  K_{\mathrm{rough}} = 1 + \frac{2}{\pi}\arctan\left(1.4\left(\frac{\Delta}{\delta}\right)^2\right),
+  \label{eq:sk-hammerstad}
+\end{equation}
+a fit by \textcite{HammerstadBekkadal1975} to the numerical results of \textcite{Morgan1949} for periodic grooves.
+It rises from $1$ for a smooth surface to at most $2$. For $\Delta = \SI{1}{\micro m}$ it gives $1.20$ at
+\SI{1}{GHz}, $1.81$ at \SI{10}{GHz} and $1.90$ at \SI{20}{GHz} (computed here): nearly doubling the conductor loss of
+\cref{tab:sk-rlgc}. Measurements on modern foils show losses above the factor-two ceiling, which led to physically
+based models. The most used, by \textcite{Huray2010}, represents the surface as a flat tile covered with small copper
+spheres (the \enquote{snowball} or \enquote{cannonball} model) and adds their absorption, computed from the scattering of
+a sphere, to the loss of the flat surface. Both models are discussed, with their parameters, by
+\textcite[ch.~5]{HallHeck2009}. Neither is in si-fem; adding one is a multiplication of $R(f)$ by a frequency-dependent
+factor, plus a matching change of $L$ to keep the model causal.
+
+\subsection{Displacement current and the quasi-static assumption}
+
+We dropped the displacement current in the metal, which is safe by a factor $5\times10^7$. We also treated the field
+outside the conductors as magnetostatic, which is the quasi-static assumption of \cref{ch:static}: its error is of the
+order of the square of the cross-section size in wavelengths, about $1\%$ at \SI{10}{GHz} for a \SI{0.5}{mm}
+substrate. The eddy-current $R$ and $L$ are therefore the quasi-TEM values; they do not contain radiation, surface waves
+or higher-order modes, which the full-wave solvers of Chapters~6 and~7 include.
+
+\subsection{Dispersion and causality}
+
+$R$ and $L$ depend on frequency, so the line is dispersive even with an ideal dielectric: different frequencies travel
+with different attenuation and slightly different speed. This is physical, and the table captures it, but it
+constrains how the table may be used. A causal impedance cannot have an arbitrary real part: its real and imaginary
+parts are linked (by the Kramers--Kronig relations). The skin effect respects this automatically, since the internal
+impedance is $\propto(1+\jj)\sqrt f$, with $R$ and $\omega L_{\mathrm{int}}$ equal; a model that makes $R$ grow as $\sqrt f$
+but keeps $L$ constant is not causal, and produces time-domain responses that start before the input. The FEM table
+contains both parts consistently. The dielectric has the same issue (a constant $\tand$ is not exactly causal); the
+channel demonstration of Chapter~9 uses a causal (Djordjevic--Sarkar) dielectric model for that reason.
+
+\subsection{Other omissions}
+
+The conductors are straight and uniform: the current crowding at bends, vias and connectors is three-dimensional.
+The conductivity is that of pure annealed copper at room temperature; electrodeposited foils, plating layers (nickel,
+with $\mu_{\mathrm r}>1$, under a gold finish) and temperature change it. The code accepts a relative permeability per
+region, but the checks use only non-magnetic materials.
+
+\begin{insummary}
+Surface roughness raises the conductor loss above the smooth value once $\delta$ is comparable with the roughness: by
+the Hammerstad factor $1 + (2/\pi)\arctan(1.4(\Delta/\delta)^2)$, at most 2, or by the Huray sphere model. The
+eddy-current model is quasi-static (no radiation or higher modes), two-dimensional, and for smooth, pure,
+non-magnetic conductors. Its $R(f)$ and $L(f)$ are causal together; a $\sqrt f$ resistance without the matching
+internal inductance is not.
+\end{insummary}
+
+%======================================================================================================================
+\section{Verification}
+\label{sec:sk-verification}
+
+Two scripted checks cover this chapter. As in \cref{ch:fem-static}, the targets were fixed in \code{PLAN.md} before
+the first run, and the numbers below are those printed by the scripts and recorded in \code{RESULTS.md}.
+
+\subsection{Check 3: the round wire against Bessel}
+
+\code{checks/check\_03\_round\_wire.py} computes the internal impedance of the copper wire of \cref{ex:sk-wire}
+($a = \SI{0.5}{mm}$, return circle $b = 2a$) from the field inside the wire (\cref{sec:sk-impedance}) and compares it with
+the exact formula \eqref{eq:sk-Zint} at 13 frequencies from DC to $a/\delta = 20$ (\SI{7}{MHz}), on four graded meshes
+with $h_{\mathrm{surf}} = a/40$ to $a/320$ (that is, from $\delta/2$ to $\delta/16$ at the highest frequency); every
+element size halves from one mesh to the next. The plan asks for a relative error below $10^{-2}$ over the whole range.
+\Cref{tab:sk-check3} lists the sub-checks and \cref{fig:sk-check3} the errors frequency by frequency.
+
+\begin{table}[t]
+  \centering
+  \caption{Check 3: internal impedance of a round copper wire ($a = \SI{0.5}{mm}$) against the exact Bessel formula,
+    DC to $a/\delta = 20$; finest mesh \num{171532} nodes. All sub-checks pass.}
+  \label{tab:sk-check3}
+  \footnotesize
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    Sub-check & Quantity & Observed & Target\\
+    \midrule
+    03.1 & largest $\abs{R/R_{\mathrm{exact}} - 1}$, finest mesh & $2.3\times10^{-4}$ & $<10^{-2}$\\
+    03.2 & largest $\abs{L_{\mathrm{int}}/L_{\mathrm{int,exact}} - 1}$, finest mesh & $3.2\times10^{-4}$ & $<10^{-2}$\\
+    03.3 & order of the largest $R$ error (4 meshes) & 1.95 & $2\pm0.25$\\
+    03.4 & order of the largest $L_{\mathrm{int}}$ error & 1.97 & $2\pm0.25$\\
+    03.5 & $Z$ from voltage drop against loss $+\,\jj\omega\,$energy & $2.2\times10^{-13}$ & $<10^{-10}$\\
+    03.6 & reference: Bessel formula at $a/\delta = 10^{-3}$ against $R_0$, $\mu_0/8\pi$ & $8.8\times10^{-10}$ & $<10^{-6}$\\
+    03.7 & reference: Bessel formula at $a/\delta = 10^4$ against $(1+\jj)/(2\pi a\sigma\delta)$ & $3.5\times10^{-5}$ & $<10^{-3}$\\
+    info & $L_{\mathrm{int}}$ by subtracting $(\mu_0/2\pi)\ln(b/a)$, largest error & $1.4\times10^{-3}$ & \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{semilogyaxis}[sifem, width=0.72\linewidth, height=0.46\linewidth, xlabel={$a/\delta$},
+        ylabel={relative error of $R$}, xmin=0, xmax=21, ymin=1e-8, ymax=0.05, legend pos=outer north east,
+        legend style={font=\scriptsize}, legend cell align=left]
+      \addplot[sgray, thick, mark=o, mark size=1.3pt] table[x expr=\thisrow{hd}*40/\thisrow{level}, y=eR,
+        restrict expr to domain={\thisrow{level}}{0.9:1.1}] {../figures/data/ch05_wire_hdelta.dat};
+      \addlegendentry{$h_{\mathrm{surf}} = a/40$}
+      \addplot[sgreen, thick, mark=o, mark size=1.3pt] table[x expr=\thisrow{hd}*40/\thisrow{level}, y=eR,
+        restrict expr to domain={\thisrow{level}}{0.4:0.6}] {../figures/data/ch05_wire_hdelta.dat};
+      \addlegendentry{$a/80$}
+      \addplot[sblue, thick, mark=o, mark size=1.3pt] table[x expr=\thisrow{hd}*40/\thisrow{level}, y=eR,
+        restrict expr to domain={\thisrow{level}}{0.2:0.3}] {../figures/data/ch05_wire_hdelta.dat};
+      \addlegendentry{$a/160$}
+      \addplot[sred, thick, mark=o, mark size=1.3pt] table[x expr=\thisrow{hd}*40/\thisrow{level}, y=eR,
+        restrict expr to domain={\thisrow{level}}{0.1:0.15}] {../figures/data/ch05_wire_hdelta.dat};
+      \addlegendentry{$a/320$}
+      \addplot[black, thin] coordinates {(0,1e-2) (21,1e-2)};
+      \addlegendentry{target}
+    \end{semilogyaxis}
+  \end{tikzpicture}
+  \caption{Check 3: relative error of the resistance of the round wire against $a/\delta$ on the four meshes
+    (absolute values; DC not shown, where the error is that of the polygonal area). The error grows with $a/\delta$,
+    as the skin becomes thinner relative to the fixed surface mesh, and falls by a factor four per refinement. The
+    dips near $a/\delta = 1$ to $2$ are sign changes. Data: \code{book/scripts/ch05\_wire.py}.}
+  \label{fig:sk-check3}
+\end{figure}
+
+Three observations. The errors are well below target, and second order, as \cref{sec:sk-mesh} predicts. The worst
+case is always the highest frequency, where the surface mesh resolves the skin with the fewest elements; at
+$a/\delta = 20$ the coarsest mesh ($h = \delta/2$) is at $1.3\%$, just outside the target, and the next one at $0.33\%$.
+And sub-checks 03.6 and 03.7 test the reference itself, the implementation of \cref{eq:sk-Zint} with scaled Bessel
+functions, against its own limits: a check against a wrong formula would prove nothing. Sub-check 03.5 is a test of the
+implementation, not of accuracy (\cref{sec:sk-impedance}).
+
+\subsection{Check 4: the limits, and the microstrip}
+
+\code{checks/check\_04\_skin\_limits.py} has two parts (\cref{tab:sk-check4}). Part A uses the wire again, for the two
+limits of the plan. At DC the finite element resistance must equal $1/(\sigma\pi a^2)$: it does to $1.6\times10^{-6}$,
+and the script shows that this residual error is entirely the area of the inscribed polygon (P1 sees a polygon,
+\cref{ch:fem-static}): $R_{\mathrm{DC}}$ equals $1/(\sigma\times\text{polygon area})$ to round-off. The DC internal
+inductance must be $\mu_0/(8\pi)$: error $2.8\times10^{-5}$. At high frequency the plan asks for a log-log slope of
+$0.5\pm0.02$ over $a/\delta = 20$ to $40$ (where the finest mesh still has $h\le\delta/8$). The computed slope is $0.4914$.
+As \cref{sec:sk-wire} explained, the exact slope over that range is $0.4910$, not $0.5$; the meaningful comparison is
+therefore with the exact slope, and the difference is $5\times10^{-4}$. The target $0.5\pm0.02$ is easily met, but it
+is loose: it tests the asymptotic law, not the code.
+
+Part B is the microstrip of \cref{sec:sk-microstrip}, which has no exact solution. What can be checked is checked:
+the DC resistance of the two rectangles (exact to $1.6\times10^{-14}$, since rectangles and uniform currents are
+represented exactly), and the power identity (sub-check 4.5, \cref{sec:sk-float}). In addition, the script reports the
+convergence under refinement on three grids (\code{refine}${}=1,\tfrac12,\tfrac14$, up to \num{385140} nodes). At
+\SI{20}{GHz}, $R = \SI{40.32}{}, \SI{39.74}{}, \SI{39.59}{\ohm/m}$ with observed order $1.96$, and $L$ converges with
+order $1.93$; a Richardson extrapolation with order 2 puts the error of the finest grid at about $0.13\%$ for $R$ and
+$0.03\%$ for $L$. These are informative, not sub-checks.
+
+\begin{table}[t]
+  \centering
+  \caption{Check 4: skin-effect limits on the round wire (part A, mesh $h_{\mathrm{surf}} = a/320$) and the
+    microstrip (part B). All sub-checks pass.}
+  \label{tab:sk-check4}
+  \footnotesize
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    Sub-check & Quantity & Observed & Target\\
+    \midrule
+    04.1 & wire DC resistance against $1/(\sigma\pi a^2)$ & $1.6\times10^{-6}$ & $<10^{-3}$\\
+    04.2 & wire DC internal inductance against $\mu_0/(8\pi)$ & $2.8\times10^{-5}$ & $<10^{-3}$\\
+    04.3 & wire slope $\dd\ln R/\dd\ln f$, $a/\delta = 20$--$40$ & 0.4914 & $0.5\pm0.02$\\
+    info & exact (Bessel) slope over the same range & 0.4910 & \\
+    04.4 & microstrip DC loop resistance & $1.6\times10^{-14}$ & $<10^{-3}$\\
+    04.5 & microstrip $\abs{Z_u - Z_{\mathrm{energy}}}/\abs Z$, all grids, with refinement & $3.7\times10^{-12}$ & $<10^{-10}$\\
+    info & same without refinement (first run) & $1.2\times10^{-9}$ & \\
+    info & microstrip slope over 5--20 GHz & 0.502 & \\
+    info & microstrip $R$ at \SI{20}{GHz}: orders, last change & 1.96, $3.8\times10^{-3}$ & \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The honest summary of the microstrip is therefore: its $R$ and $L$ converge at the expected order to a value known to a
+few parts per thousand, and they pass every exact test that exists for this geometry, but no independent reference for
+the thick-strip $R(f)$ has been compared yet. Candidates are the incremental-inductance rule of \textcite{Wheeler1942}
+(\cref{ex:sk-wheeler}) and the classical numerical results for rectangular conductors of \textcite{Weeks1979}.
+
+\begin{insummary}
+Check 3 reproduces the exact internal impedance of the round wire from DC to $a/\delta = 20$ to $3\times10^{-4}$, at
+second order. Check 4 confirms the DC limits, the high-frequency slope (0.4914 against the exact 0.4910 over the same
+range, which is not 0.5), the exact DC resistance of the microstrip and the power identity to $4\times10^{-12}$. The
+microstrip $R(f)$ converges at second order but has no independent reference yet.
+\end{insummary}
+
+%======================================================================================================================
+\section{A map of the code}
+\label{sec:sk-code}
+
+\Cref{tab:sk-code} maps the steps of this chapter to the code. The eddy-current module was written for this project;
+no code is reused.
+
+\begin{table}[!htb]
+  \centering
+  \caption{Where each step lives in the code (package \code{sifem}).}
+  \label{tab:sk-code}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.38\linewidth}X@{}}
+    \toprule
+    Function & Role\\
+    \midrule
+    \code{eddy.skin\_depth}, \code{eddy.wire\_internal\_impedance} & $\delta$; exact $Z_{\mathrm{int}}$ \eqref{eq:sk-Zint}
+      with exponentially scaled Bessel functions (\code{scipy.special.jve})\\
+    \code{mesh2d.round\_wire} & graded Gmsh mesh of a wire in an air disk, size $h_{\mathrm{surf}} + g\abs{r-a}$\\
+    \code{mesh2d.strip\_over\_ground}, \code{graded\_coords} & anisotropic tensor grid of right triangles for a thick
+      strip over a finite ground (\cref{sec:sk-mesh})\\
+    \code{eddy.EddySolver} & assembles $\Mat K$ ($\nu$), $\Mat M$ ($\sigma$, \cref{eq:sk-mass}), $\Mat B$, $\vec G$;
+      $A = 0$ on the outer boundary\\
+    \code{EddySolver.solve(freq, currents, refine=0)} & block elimination \eqref{eq:sk-X}--\eqref{eq:sk-schur}; optional
+      mixed-precision refinement (\cref{sec:sk-float})\\
+    \code{EddySolver.impedance(freq, signals, reference)} & $Z$ from voltage drops \eqref{eq:sk-Zu}, from loss and
+      energy \eqref{eq:sk-power}, and element-wise in long double\\
+    \code{EddySolver.losses}, \code{energy\_matrix} & loss per conductor and energy per region (internal inductance)\\
+    \code{eddy.rl\_sweep}, \code{rlgc\_table}, \code{save\_rlgc} & $R(f)$, $L(f)$ over a sweep; RLGC table with $C$, $G$
+      from \code{rlgc\_static}, $Z_0$ and $\gamma$; \code{.npz}/\code{.csv} output\\
+    \code{checks/check\_03\_round\_wire.py}, \code{check\_04\_skin\_limits.py} & checks 3 and 4
+      (\cref{sec:sk-verification})\\
+    \code{book/scripts/ch05\_wire.py}, \code{ch05\_microstrip.py} & data of the figures of this chapter\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The internal impedance of the wire at \SI{1}{MHz}, and the microstrip impedance at \SI{10}{GHz}, take a few lines:
+\begin{center}
+\begin{minipage}{0.92\linewidth}
+\small
+\begin{verbatim}
+wire = mesh2d.round_wire(0.5e-3, 1e-3, h_surf=0.5e-3/160, grade=0.05)
+s = eddy.EddySolver(wire, {"wire": 5.8e7})
+sol = s.solve(1e6, [1.0])
+R, L_int = s.losses(sol)[0, 0], s.energy_matrix(sol, ["wire"])[0, 0].real
+
+ms = mesh2d.strip_over_ground(1e-3, 0.5e-3, 35e-6, 35e-6, (0.05, 0.05),
+                        h_skin=0.23e-6, w_gnd=0.025, grade=0.3, refine=0.5)
+s = eddy.EddySolver(ms, {"strip1": 5.8e7, "ground_plane": 5.8e7})
+z = s.impedance(10e9, ["strip1"], "ground_plane")   # z["R"], z["L"]
+\end{verbatim}
+\end{minipage}
+\end{center}
+
+\begin{insummary}
+\code{eddy} holds the exact wire reference, the solver (assembly, block elimination, optional mixed-precision
+refinement), the impedance post-processing and the RLGC table; \code{mesh2d} provides the graded wire mesh and the
+anisotropic strip grid. Checks 3 and 4 are the scripts that keep them honest.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item In a metal $\sigma\gg\omega\varepsilon$; the field diffuses, $\nabla^2\Ev = \jj\omega\mu\sigma\Ev$, and penetrates a
+    skin depth $\delta = 1/\sqrt{\pi f\mu\sigma}$: \SI{0.66}{\micro m} for copper at \SI{10}{GHz}.
+  \item A flat conductor has the surface impedance $Z_s = (1+\jj)/(\sigma\delta)$: resistance $R_s = 1/(\sigma\delta)$,
+    that of a layer $\delta$ thick, and an equal internal reactance ($L_s = \mu\delta/2$).
+  \item The round wire is exact: $Z_{\mathrm{int}} = kJ_0(ka)/(2\pi a\sigma J_1(ka))$, $k = (1-\jj)/\delta$; $R_0$ and
+    $\mu/8\pi$ at DC, $R/R_0 = a/(2\delta) + \tfrac14$ at high frequency, so the slope stays below $\tfrac12$ by
+    $\delta/(4a)$.
+  \item In a cross-section, $-\divg(\nu\grad A) = \sigma(u_k - \jj\omega A)$ in conductor $k$, with one voltage drop
+    $u_k$ per conductor and its net current imposed: a bordered system, solved by eliminating $A$.
+  \item $Z = u_s - u_g$, and equally $R = \int\abs J^2/\sigma$ (loss) and $L = \int\nu\abs{\grad A}^2$ (energy); the
+    internal impedance of a wire comes from the field inside it.
+  \item $R$ and $L$ are energies: error $\approx0.05\text{--}0.1\,(h/\delta)^2$; refine only across the skin
+    (anisotropic right triangles are fine).
+  \item The microstrip shows proximity in the ground (kHz--MHz), skin across the copper (from \SI{14}{MHz}), edge
+    crowding, and $R = \SI{39.6}{\ohm/m}$ at \SI{20}{GHz}, $76\%$ in the strip.
+  \item A small current imposed by a balance of large terms exposes float64 rounding; mixed-precision iterative
+    refinement removes it, and the loss-based $R$ was right all along.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+The skin effect in plane conductors and the internal impedance of round wires are treated in
+\textcite{RamoWhinneryVanDuzer1994}, and the surface resistance and conductor attenuation of standard lines in
+\textcite{Pozar2012}. \textcite{Wheeler1942} gave the surface resistivity its engineering form and the
+incremental-inductance rule that relates conductor loss to the derivative of the external inductance. The Bessel
+function asymptotics used here are in \textcite[ch.~10]{DLMF2010}. The current-driven finite element formulation of
+the two-dimensional skin-effect problem is due to \textcite{Konrad1982}; \textcite{Weeks1979} computed resistance and
+inductance of rectangular conductors, the classic reference for on-chip and board interconnects, and \textcite{Paul2008}
+puts frequency-dependent $R$ and $L$ in the context of multiconductor lines. On roughness, \textcite{Morgan1949} is the
+origin of the classical correction, \textcite{HammerstadBekkadal1975} its usual form and \textcite{Huray2010} the sphere
+model; \textcite{HallHeck2009} compare them for signal-integrity practice. The angle condition for anisotropic
+triangles is due to \textcite{BabuskaAziz1976}, and iterative refinement in mixed precision is analysed in
+\textcite[ch.~12]{Higham2002}.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[Skin depths]
+  Compute the skin depth and surface resistance of silver ($\sigma = \SI{6.3e7}{S/m}$) at \SI{10}{GHz}. A nickel layer
+  ($\sigma = \SI{1.43e7}{S/m}$, take $\mu_{\mathrm r} = 100$ at \SI{1}{GHz}) lies under the gold finish of a connector pad:
+  compute $\delta$ and $R_s$ at \SI{1}{GHz} and compare with copper (\cref{tab:sk-numbers}).
+  \answer{Silver: $\delta = \SI{0.634}{\micro m}$, $R_s = \SI{25.0}{m\ohm}$. Nickel: $\delta = \SI{0.42}{\micro m}$,
+    $R_s = \SI{166}{m\ohm}$, twenty times copper.}
+\end{exercise}
+
+\begin{exercise}[The half-space by energy]
+  From $J_z = \sigma E_0\ee^{-(1+\jj)x/\delta}$ and $\abs{H(x)} = \abs{J_s}\ee^{-x/\delta}$, compute the loss and the
+  magnetic energy per unit area and show that $P = \tfrac12R_s\abs{J_s}^2$ and $W_m = \tfrac14(\mu\delta/2)\abs{J_s}^2$.
+  Why is $\abs{H(x)}$ the current still flowing below depth $x$?
+  \hint{Ampère's law on a rectangle with one side at depth $x$ and the other deep in the metal.}
+\end{exercise}
+
+\begin{exercise}[The DC expansion of the wire]\label{ex:sk-dc}
+  Divide the series of $J_0$ and $J_1$ to show $J_0(z)/J_1(z) = 2/z - z/4 - z^3/96 + \Order(z^5)$. Deduce
+  $L_{\mathrm{int}}(0) = \mu/(8\pi)$ and $R = R_0(1 + (a/\delta)^4/48 + \dots)$. At which frequency is the resistance of
+  the copper wire of \cref{ex:sk-wire} one percent above its DC value?
+  \answer{$(a/\delta)^4 = 0.48$, $a/\delta = 0.83$, $f = \SI{12}{kHz}$.}
+\end{exercise}
+
+\begin{exercise}[The mass matrix]\label{ex:sk-mass}
+  Using $\int_T\lambda_0^p\lambda_1^q\lambda_2^r\,\dd A = 2\abs T\,p!\,q!\,r!/(p+q+r+2)!$, derive the element mass
+  matrix \eqref{eq:sk-mass} and the load $\int_T\lambda_i\,\dd A = \abs T/3$. Check that each row of $\Mat M^T$ sums to
+  the load, and explain why this makes $\vec b_k = \Mat M_k\vec1$, with $\Mat M_k$ the mass matrix of conductor $k$.
+\end{exercise}
+
+\begin{exercise}[Ground current by images]\label{ex:sk-image}
+  A line current $I$ at height $h$ above a perfectly conducting plane induces in it a sheet current $K(x) =
+  -Ih/(\pi(h^2+x^2))$. Derive this from the image current, show that its integral is $-I$, and integrate over a ribbon
+  of width $w$ carrying $I/w$ per unit width to obtain \cref{eq:sk-image}. What fraction of the return current flows
+  within $\abs x<3h$ for a thin wire?
+  \answer{$(2/\pi)\arctan3 = 80\%$.}
+\end{exercise}
+
+\begin{exercise}[Wheeler's incremental-inductance rule]\label{ex:sk-wheeler}
+  For a good conductor, \textcite{Wheeler1942} showed that the internal reactance $\omega L_{\mathrm{int}}$, and hence
+  $R$, equals the change of the external inductance when every conductor surface recedes by $\delta/2$ into the metal.
+  Apply this to the coax of \cref{ch:static} ($L = (\mu_0/2\pi)\ln(b/a)$) and show that $R = (R_s/2\pi)(1/a + 1/b)$.
+  Compare with the high-frequency limit of the round wire \eqref{eq:sk-hf}. How could this rule be used as an
+  independent check of the microstrip $R$ of \cref{sec:sk-microstrip}?
+  \hint{$a\to a - \delta/2$, $b\to b + \delta/2$; then $\omega\mu_0\delta/2 = R_s$.}
+  \answer{The inner term $R_s/(2\pi a)$ is the leading term of \eqref{eq:sk-hf}. For the microstrip: compute the
+    perfect-conductor $L$ with every conductor face moved inwards by a small amount with the solver of
+    \cref{ch:fem-static}, and compare $R_s\,\partial L/\partial n/\mu_0$ with the eddy-current $R$ at high frequency.}
+\end{exercise}

@@ -1,0 +1,18 @@
+static: Z0 50.001 Ohm, eps_eff 3.2576
+wavelength at 16 GHz in eps 4.4000: 8.93 mm
+wavelength at 16 GHz in eps 3.2576: 10.38 mm
+bit time at 32 Gb/s: 31.25 ps; Nyquist 16 GHz; free-space wavelength 18.74 mm
+v = c0/sqrt(eps_eff) = 1.6610e+08 m/s; delay per cm: 60.20 ps; 10 cm: 602.0 ps (phase of S21 at 16 GHz -60.5 rad); 20 cm: 1.204 ns = 38.5 UI at 32 Gb/s
+IL 5 cm at 7.96 GHz: 1.30 dB
+IL 5 cm at 15.97 GHz: 2.53 dB
+IL 10 cm at 7.96 GHz: 2.59 dB
+IL 10 cm at 15.97 GHz: 5.06 dB
+IL 20 cm at 7.96 GHz: 5.19 dB
+IL 20 cm at 15.97 GHz: 10.12 dB
+max |S11| of 10 cm over 0-50 GHz: -37.9 dB
+32 Gb/s 5 cm: eye height 0.783 V (swing 1 V), width 0.969 UI; pulse peak 0.889 V at t = 10.09 UI
+32 Gb/s 10 cm: eye height 0.558 V (swing 1 V), width 0.891 UI; pulse peak 0.773 V at t = 19.55 UI
+32 Gb/s 20 cm: eye height 0.166 V (swing 1 V), width 0.594 UI; pulse peak 0.571 V at t = 38.48 UI
+bits figure: bits 2000..2039, received waveform shifted back by 37.98 UI (pulse peak delay 38.48 UI)
+bits: 0110001100011111010010100100001110111101
+eye picture: 1500 traces of the 20 cm line at 32 Gb/s

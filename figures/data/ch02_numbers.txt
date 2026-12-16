@@ -1,0 +1,14 @@
+L = 301.03 nH/m, C = 120.41 pF/m, Z0 = sqrt(L/C) = 50.001 Ohm, v = 1.6610e+08 m/s = c0/1.8049, (c0/v)^2 = 3.2576
+16 GHz: R = 37.838 Ohm/m, G = 0.21505 S/m, alpha_c = 0.3784 Np/m = 0.0329 dB/cm, alpha_d = 5.3763 Np/m = 0.4670 dB/cm; a = 0.00125, b = 0.01777, (a-b)^2/8 = 3.41e-05; exact alpha 5.8389 Np/m; 10 cm loses 4.998 dB (low-loss)
+alpha_c = alpha_d at f = 73.2 MHz (0.00216 dB/cm)
+  at 1.00 GHz: conductor share of alpha 21.7 %
+  at 16.01 GHz: conductor share of alpha 6.6 %
+R_dc line, 100 Hz: v_p sqrt(LC) = 0.0261
+R_dc line, 10000 Hz: v_p sqrt(LC) = 0.2563
+R_dc line, 100000 Hz: v_p sqrt(LC) = 0.6978
+R_dc line, 300000 Hz: v_p sqrt(LC) = 0.9128
+R_dc line, 1e+06 Hz: v_p sqrt(LC) = 0.9896
+R_dc line: alpha high-frequency R/(2 Z0) = 5.5640e-03 Np/m, Heaviside G = 0.2226 mS/m
+stub: beta l = 0.3783, X = Z0 tan(beta l) = 19.87 Ohm, omega L l = 18.91 Ohm, quarter wave at 20.76 GHz
+Lorentzian: tau = 602.0 ps, kappa = 6.020 ps, kappa^2/(kappa^2 + tau^2) = 9.999e-05
+20 cm line: alpha l = 40 at f = 1440 GHz; alpha l at 500 GHz = 25.2

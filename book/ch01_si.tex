@@ -1,0 +1,919 @@
+% Chapter 1: signal integrity, the channel as a cascade of S-matrices (no code of its own).
+% Numbers: book/scripts/ch01_channel.py (printout in figures/data/ch01_numbers.txt), book/scripts/ch01_cascade.py.
+% FR-4 line: the 50 Ohm microstrip of Chapter 9 and of the SI dashboard (h = 0.5 mm, w = 0.918 mm, t = 35 um), conductor
+% loss R(f), L(f) from the eddy-current solver (book/scripts/ch02_rlgc.py).
+\chapter{Signal integrity: the channel as a cascade of S-matrices}
+\label{ch:si}
+
+Inside a server, a processor sends data to a network card over a few centimetres of printed circuit board. Each
+lane of the link carries thirty-two billion bits per second, one bit every \SI{31}{ps}. The receiver has to decide, for
+every one of these bits, whether it saw a one or a zero, and it has to be right more than $10^{12}$ times in a row.
+Between the two chips the signal travels through package traces, vias, a board trace, perhaps a connector and a
+second board. Each piece attenuates it, delays it, reflects a little of it back, and leaks a little of it into the
+neighbouring lanes. \emph{Signal integrity} (SI) is the engineering discipline that predicts, before the board is
+built, whether the bits still arrive readable.
+
+This chapter sets up the frame of the whole book. Its central idea is simple: the path between the two chips, the
+\emph{channel}, is cut into blocks, each block is described by a small matrix of numbers per frequency (its
+\emph{scattering matrix}, or S-matrix), and the matrices are combined into the S-matrix of the whole channel. From
+the transmission coefficient of that combined matrix we then compute what the receiver sees in time. The solvers
+documented in this book compute the S-matrices of the blocks; this chapter explains what those matrices are, why
+they are the right description, and how they are put together. \Cref{fig:si-link} shows the picture to keep in mind.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm, blk/.style={draw, rounded corners=1.5pt, minimum height=8mm, align=center,
+      font=\scriptsize, inner sep=2pt}]
+    \node[blk, fill=sgray!15, minimum width=13mm] (tx) at (0,0) {driver\\ (chip)};
+    \node[blk, fill=sorange!25, minimum width=12mm] (pk1) at (1.85,0) {package};
+    \node[blk, fill=sorange!25, minimum width=8mm] (v1) at (3.35,0) {via};
+    \node[blk, fill=sblue!15, minimum width=24mm] (tr1) at (5.4,0) {board trace\\ \SI{20}{cm}};
+    \node[blk, fill=sorange!25, minimum width=14mm] (cn) at (7.75,0) {connector};
+    \node[blk, fill=sblue!15, minimum width=16mm] (tr2) at (9.6,0) {board trace};
+    \node[blk, fill=sorange!25, minimum width=8mm] (v2) at (11.15,0) {via};
+    \node[blk, fill=sgray!15, minimum width=13mm] (rx) at (12.6,0) {receiver\\ (chip)};
+    \foreach \a/\b in {tx/pk1, pk1/v1, v1/tr1, tr1/cn, cn/tr2, tr2/v2, v2/rx} \draw[thick] (\a) -- (\b);
+    \draw[decorate, decoration={brace, amplitude=4pt}] (1.2,0.6) -- node[above=4pt, font=\scriptsize] {the channel: what this book computes} (11.55,0.6);
+    \node[font=\scriptsize, sblue] at (5.4,-0.85) {2D};
+    \node[font=\scriptsize, sblue] at (9.6,-0.85) {2D};
+    \node[font=\scriptsize, sorange!70!black] at (3.35,-0.85) {3D};
+    \node[font=\scriptsize, sorange!70!black] at (7.75,-0.85) {3D};
+    \node[font=\scriptsize, sorange!70!black] at (11.15,-0.85) {3D};
+    \node[font=\scriptsize, sorange!70!black] at (1.85,-0.85) {3D};
+    % S-matrix boxes below
+    \begin{scope}[shift={(0,-2.1)}]
+      \foreach \x/\l in {1.85/$\Mat S^{(1)}$, 3.35/$\Mat S^{(2)}$, 5.4/$\Mat S^{(3)}$, 7.75/$\Mat S^{(4)}$, 9.6/$\Mat S^{(5)}$, 11.15/$\Mat S^{(6)}$}
+        \node[draw, font=\scriptsize, minimum width=8mm, minimum height=6mm] at (\x,0) {\l};
+      \foreach \x in {2.6, 4.25, 6.6, 8.65, 10.4} \node[font=\small] at (\x,0) {$\star$};
+      \node[font=\scriptsize, anchor=west] at (11.9,0) {$=\ \Mat S_{\text{channel}}(f)$};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{A serial link. Top: the physical path from the driver to the receiver, cut into blocks. The uniform board
+    traces (blue) are modelled from a two-dimensional cross-section; the discontinuities (orange: package, vias,
+    connector) need a three-dimensional (3D) field solution. Bottom: each block becomes an S-matrix at every frequency,
+    and the S-matrices are combined (the operation $\star$ of \cref{sec:si-cascade}) into the S-matrix of the
+    channel.}
+  \label{fig:si-link}
+\end{figure}
+
+We start with the numbers that make a circuit board a microwave circuit (\cref{sec:si-link}), then explain why
+the channel is cut into blocks and why each block gets its own solver (\cref{sec:si-blocks}). The longest section
+introduces S-parameters from scratch, with every example worked by hand (\cref{sec:si-sparams}). We then combine
+blocks (\cref{sec:si-cascade}), fix the sign convention used everywhere in the book (\cref{sec:si-convention}), and
+go from the frequency domain to the eye diagram that the SI engineer finally looks at (\cref{sec:si-time}). The
+chapter ends with a map of the book and of the code (\cref{sec:si-map}). \Cref{ch:tlines} then studies the most
+important block, the uniform transmission line.
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  f,\ \omega & frequency and angular frequency, $\omega = 2\pi f$; time dependence $\ee^{\jj\omega t}$\\
+  \text{UI},\ f_N & unit interval (duration of one bit) and Nyquist frequency $f_N = 1/(2\,\text{UI})$\\
+  \lambda,\ \epsr,\ \epseff & wavelength; relative permittivity; effective permittivity of a microstrip\\
+  V,\ I & voltage and current at a port (current counted positive \emph{into} the block)\\
+  Z_r & reference impedance of a port (usually \SI{50}{\ohm})\\
+  a,\ b & incident and outgoing (reflected or transmitted) wave at a port, in $\sqrt{\text{W}}$\\
+  \Mat S,\ S_{mq} & scattering matrix; $S_{mq}$ = wave out of port $m$ for a unit wave into port $q$\\
+  \Gamma & reflection coefficient of a one-port, $\Gamma = S_{11}$\\
+  \gamma = \alpha + \jj\beta & propagation constant of a line: attenuation $\alpha$ (Np/m), phase constant $\beta$ (rad/m)\\
+  \Mat T & transfer matrix of a two-port (maps the waves of port 2 to those of port 1)\\
+  \star & star product (Redheffer product) of two S-matrices\\
+  H(f),\ h(t),\ p(t) & channel transfer function ($=S_{21}$), impulse response, pulse response\\
+\end{notation}
+
+%======================================================================================================================
+\section{A serial link, and why the board is a microwave circuit}
+\label{sec:si-link}
+
+\subsection{Bits on a wire}
+
+A serial link sends a stream of bits over one line (in practice over a \emph{differential pair}, two lines driven
+with opposite voltages, but one line is enough to understand the principle). The simplest signalling, used by
+PCI Express up to its fifth generation, is called NRZ (non-return to zero): the driver holds a voltage $+A$ for a one
+and $-A$ for a zero, for the duration of one bit, called the \emph{unit interval} (UI). The bit rate is $1/\text{UI}$.
+PCI Express 5.0 runs at \SI{32}{Gb/s} per lane \parencite{PCIe5}, so
+\[
+  \text{UI} = \frac{1}{32\times10^{9}}\,\si{s} = \SI{31.25}{ps}.
+\]
+
+Which frequencies does such a signal contain? The fastest-changing pattern is $1010\ldots$, which is a square wave
+whose period is two bits. Its fundamental frequency is half the bit rate,
+\[
+  f_N = \frac{1}{2\,\text{UI}} = \SI{16}{GHz},
+\]
+called the \emph{Nyquist frequency} of the link. Slower patterns ($11001100\ldots$) have lower frequencies, and the
+sharp edges between bits have harmonics above $f_N$. As a rule of thumb, a channel must transmit the band from near
+zero up to about $f_N$ well, and something up to about $1.5$ to $2\,f_N$. For PCI Express 5.0 this means DC to roughly
+\SIrange{16}{30}{GHz}: microwave frequencies.
+
+\subsection{Wavelength against size}
+
+Whether a piece of wire behaves as a simple connection or as a microwave component depends on its length compared
+with the wavelength. On a circuit board the signal travels in a dielectric, the glass-epoxy laminate called FR-4,
+with relative permittivity $\epsr\approx4.4$. Light in it travels at $c_0/\sqrt{\epsr}$, about half its speed in
+vacuum, and the wavelength at frequency $f$ is
+\[
+  \lambda = \frac{c_0}{f\sqrt{\epsr}} .
+\]
+At the Nyquist frequency of PCI Express 5.0 this is $\lambda = 3\times10^{8}/(16\times10^{9}\times2.10) = \SI{8.9}{mm}$.
+A microstrip trace (a copper strip on top of the laminate, with air above it) has part of its field in air, and its
+wave travels a little faster, as if in a medium with an \emph{effective} permittivity $\epseff\approx3.3$
+(\cref{ch:static} explains where this number comes from); its wavelength at \SI{16}{GHz} is \SI{10.4}{mm}.
+
+Compare with the sizes on a board. A trace from the processor to a connector is ten to thirty centimetres long: twenty
+to thirty wavelengths. A via, the vertical metal barrel that takes the signal from one layer of the board to another,
+is about one millimetre tall: a tenth of a wavelength. The cross-section of a trace, a strip a few tenths of a
+millimetre wide over a ground plane a few tenths of a millimetre below, is twenty to fifty times smaller than the
+wavelength.
+
+The classical rule of circuit theory is that an element can be treated as \emph{lumped} (a resistor, capacitor or
+inductor with no size, obeying Kirchhoff's laws) when it is smaller than about a tenth of a wavelength. The board trace
+breaks this rule by a factor of two hundred: it is a \emph{transmission line}, on which voltage and current are waves.
+The via sits at the limit: its effect depends on its detailed shape and has to be computed from Maxwell's equations.
+The cross-section, on the other hand, is small, and this will let us describe it with static fields
+(\cref{ch:static}).
+
+\begin{example}[Time of flight on a PCI Express 5.0 trace]\label{ex:si-flight}
+  On a microstrip with $\epseff = 3.26$ the signal travels at $v = c_0/\sqrt{3.26} = \SI{1.66e8}{m/s}$, so it needs
+  $\sqrt{3.26}/c_0 = \SI{60.2}{ps}$ per centimetre. A \SI{20}{cm} trace has a delay of \SI{1.20}{ns}, which is
+  $1.204/0.03125 = 38.5$ unit intervals: when the driver sends a bit, the 38 bits before it are still travelling along
+  the trace. Every bit spends its life on the line as a short wave packet, and anything that reflects part of it sends
+  an echo that will land, some unit intervals later, on top of another bit. This is why SI thinks in waves.
+\end{example}
+
+\subsection{What goes wrong}
+
+Three things degrade the bits on their way. First, \emph{loss}: the copper has resistance, which grows with frequency
+because the current crowds near the conductor surface (the skin effect, \cref{ch:skin}), and the laminate absorbs
+energy because its permittivity is slightly lossy (\cref{ch:tlines}). High frequencies are attenuated more than low
+ones, so the sharp edges of the bits are rounded and each bit spreads into its neighbours: \emph{inter-symbol
+interference}. Second, \emph{reflections}: wherever the impedance of the path changes (at a via, a connector, a change
+of trace width) part of the wave is reflected and returns as an echo. Third, \emph{crosstalk}: the field of one line
+reaches its neighbours, and a fraction of every signal appears on the adjacent lanes. All three are linear effects,
+and all three are captured completely by the S-matrices of this chapter.
+
+\begin{insummary}
+At \SI{32}{Gb/s} a bit lasts \SI{31}{ps} and the signal occupies the band up to the Nyquist frequency of \SI{16}{GHz} and
+somewhat beyond. In FR-4 the wavelength at \SI{16}{GHz} is about \SI{9}{mm}, so a \SI{20}{cm} trace is twenty wavelengths
+long (a transmission line), a via is a tenth of a wavelength (a three-dimensional field problem), and a cross-section
+is much smaller than a wavelength (a static problem). Loss, reflections and crosstalk are what degrade the bits.
+\end{insummary}
+
+%======================================================================================================================
+\section{The channel cut into blocks}
+\label{sec:si-blocks}
+
+\subsection{Two kinds of block}
+
+Look again at \cref{fig:si-link}. The channel consists of two kinds of piece. The \emph{uniform lines} are long and
+have the same cross-section along their whole length: a board trace, a cable. The \emph{discontinuities} are short
+and three-dimensional: a via, a connector, the bond wires and traces of a package, a bend in a trace. We describe every
+piece in the same way, by what goes in and comes out at its two ends. This is possible because, at each cut between
+two pieces, the field has a simple and known shape.
+
+Why should the field at a cut be simple? Away from any discontinuity, on a uniform line, the field is a \emph{mode}
+of the cross-section: a fixed pattern in the cross-section that travels along the line, multiplied by a wave
+$\ee^{-\gamma z}$ (we derive this in \cref{ch:tlines,ch:static}). For a line with one signal conductor and a ground,
+at the frequencies of SI, there is exactly one such mode that travels, the quasi-TEM mode. A discontinuity excites
+other field patterns too, but they decay within a distance of the order of the cross-section and do not reach the
+next cut. So if we place the cuts on the uniform lines, a little away from every discontinuity, the field at each cut
+is one known pattern times two numbers: the amplitude of the wave travelling into the block and the amplitude of the
+wave travelling out of it. These two numbers per cut, called a \emph{port}, are all that the blocks exchange.
+
+\subsection{One solver per kind of block}
+
+Each kind of block gets the cheapest solver that is accurate for it.
+
+A \emph{uniform line} is described completely by four numbers per unit length, the resistance $R$, inductance $L$,
+conductance $G$ and capacitance $C$, at each frequency; \cref{ch:tlines} shows how the wave along the line, and its
+S-matrix for any length, follow from them in closed form. Because the cross-section is small compared with the
+wavelength, $L$, $C$ and $G$ come from a two-dimensional electrostatic problem (\cref{ch:static,ch:fem-static}),
+and $R$ from a two-dimensional eddy-current problem (\cref{ch:skin}). These are cheap problems: a few thousand
+unknowns, solved once per cross-section. A \SI{20}{cm} trace then costs no more than a \SI{2}{cm} one.
+
+A \emph{discontinuity} has no such shortcut. Its S-matrix requires the solution of Maxwell's equations in three
+dimensions, in a box that contains the discontinuity and a short piece of each connected line, with the port modes
+imposed on the faces where the lines leave the box. This is the job of the full-wave solver of \cref{ch:fem3d}, and of
+the two-dimensional port-mode solver of \cref{ch:ports} that supplies the mode patterns. A 3D solution costs hundreds
+of thousands of unknowns per frequency. Doing the whole channel in 3D would need a box twenty wavelengths long and
+several millions of unknowns, for the same answer that the cut channel gives at a fraction of the cost.
+
+Some blocks are not computed at all but measured, with a vector network analyser, which directly outputs S-matrices.
+Measured and computed blocks are combined in the same way.
+
+\begin{remark}
+  The same structure appears in the eigenmode expansion method of integrated photonics: a waveguide circuit is cut
+  into sections, each described by an S-matrix between its port modes, and the sections are combined with the star
+  product of \cref{sec:si-cascade}. The difference is mostly in the physics of the blocks: metal conductors, a single
+  quasi-TEM mode, and a frequency band from near DC to tens of GHz.
+\end{remark}
+
+\begin{insummary}
+The channel is cut into uniform lines and discontinuities, with the cuts placed where only one mode travels. Uniform
+lines are solved in the 2D cross-section and propagated analytically; discontinuities need a 3D field solution with
+port modes on its faces. Every block, computed or measured, is then described by the same object: an S-matrix.
+\end{insummary}
+
+%======================================================================================================================
+\section{S-parameters from scratch}
+\label{sec:si-sparams}
+
+\subsection{Why waves rather than voltages and currents}
+
+At low frequency a two-terminal device is described by its impedance, the ratio of voltage to current, measured with
+the other terminals open or short-circuited. At microwave frequencies this becomes impractical. An open circuit is not
+open (its fringing capacitance conducts), a short circuit is not short (its inductance matters), and many active
+devices oscillate when terminated by either. What can be built well at any frequency is a \emph{matched} termination,
+a load that absorbs whatever arrives on the line without reflecting it. And what can be measured well are the waves on
+the line: a directional coupler separates the wave travelling towards a device from the wave travelling away from it.
+S-parameters describe a device in exactly these terms: incident waves in, outgoing waves out, every port terminated
+in a matched load.
+
+\subsection{Incident and outgoing waves at one port}
+
+Consider a block with one port, at the end of a line whose characteristic impedance is $Z_r$ (\cref{fig:si-port}).
+\Cref{ch:tlines} shows that on such a line the voltage and current are the sum of a wave travelling towards the block
+and a wave travelling away from it,
+\[
+  V = V^+ + V^-, \qquad I = \frac{V^+ - V^-}{Z_r},
+\]
+where $I$ counts current flowing \emph{into} the block, and the minus sign appears because the reflected wave carries
+current in the opposite direction. Given $V$ and $I$ at the port, these two equations can be solved for the two waves:
+adding $Z_r I$ to $V$ and subtracting it gives
+\[
+  V^+ = \tfrac12\,(V + Z_r I), \qquad V^- = \tfrac12\,(V - Z_r I).
+\]
+The power carried by a voltage wave $V^+$ on a line of impedance $Z_r$ is $\abs{V^+}^2/(2Z_r)$ with peak phasors, or
+$\abs{V^+}^2/Z_r$ with root-mean-square phasors. We use rms phasors throughout, so that no factor $\tfrac12$ appears in
+powers, and we scale the waves so that their squared magnitude is a power. This defines the \emph{incident wave}
+$a$ and the \emph{outgoing wave} $b$:
+\begin{equation}
+  a = \frac{V + Z_r I}{2\sqrt{Z_r}}, \qquad b = \frac{V - Z_r I}{2\sqrt{Z_r}} .
+  \label{eq:si-waves}
+\end{equation}
+They are measured in $\sqrt{\text{W}}$. The definition does not need an actual line of impedance $Z_r$ to be there:
+\cref{eq:si-waves} is simply a change of variables from $(V, I)$ to $(a, b)$, and $Z_r$ is a number we choose, the
+\emph{reference impedance} of the port. In SI it is almost always \SI{50}{\ohm}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm]
+    \draw[thick] (0,0.6) -- (5,0.6);
+    \draw[thick] (0,-0.2) -- (5,-0.2);
+    \node[font=\scriptsize, anchor=east] at (-0.1,0.2) {line, $Z_r$};
+    \draw[thick, fill=sorange!25] (5,-0.6) rectangle (7,1.0);
+    \node[font=\small] at (6,0.2) {block};
+    \draw[-{Stealth[length=1.6mm]}, sblue, thick] (1.3,1.05) -- node[above, font=\scriptsize] {incident $a$} (3.3,1.05);
+    \draw[-{Stealth[length=1.6mm]}, sred, thick] (3.3,-0.6) -- node[below, font=\scriptsize] {outgoing $b$} (1.3,-0.6);
+    \draw[-{Stealth[length=1.6mm]}] (3.7,0.75) -- node[above, font=\scriptsize] {$I$} (4.4,0.75);
+    \draw[densely dashed, sgray] (4.6,-0.35) -- (4.6,0.95);
+    \node[font=\scriptsize, sgray] at (4.6,-1.0) {port};
+    \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (4.3,-0.15) -- node[left, font=\scriptsize] {$V$} (4.3,0.55);
+  \end{tikzpicture}
+  \caption{A port. The voltage $V$ between the conductors and the current $I$ flowing into the block are replaced by
+    two waves: $a$ travelling towards the block and $b$ travelling away from it, both measured relative to a
+    reference impedance $Z_r$. The net power flowing into the block is $\abs a^2 - \abs b^2$.}
+  \label{fig:si-port}
+\end{figure}
+
+Let us check that $a$ and $b$ really carry power. The power delivered into the block, with rms phasors, is
+$P = \Real(VI^*)$. Compute $\abs a^2 - \abs b^2$ from \cref{eq:si-waves} with $Z_r$ real:
+\[
+  \abs a^2 - \abs b^2 = \frac{\abs{V + Z_rI}^2 - \abs{V - Z_rI}^2}{4Z_r}
+  = \frac{2Z_r(VI^* + V^*I)}{4Z_r} = \Real(VI^*) .
+\]
+(The squares $\abs V^2$ and $Z_r^2\abs I^2$ cancel between the two magnitudes; only the cross terms remain.) So
+$\abs a^2$ is the power travelling into the block, $\abs b^2$ the power coming out, and their difference the power the
+block absorbs.
+
+\Cref{eq:si-waves} is the special case, for a real reference impedance, of the \emph{power waves} of
+\textcite{Kurokawa1965}, $a = (V + Z_rI)/(2\sqrt{\Real Z_r})$, $b = (V - Z_r^*I)/(2\sqrt{\Real Z_r})$, which the code
+uses (module \code{tline}) so that complex reference impedances are also accepted. For real $Z_r$, which is the only
+case in this book, the two definitions coincide. (For lossy lines with a complex characteristic impedance there is
+a competing definition, the \enquote{pseudo-waves} of \textcite{MarksWilliams1992}; we do not need it.)
+
+\subsection{A one-port: the resistor}
+
+The \emph{scattering parameter} of a one-port is the ratio of the outgoing to the incident wave, $S_{11} = b/a$, also
+called its \emph{reflection coefficient} $\Gamma$. For a resistor $R$, Ohm's law at the port reads $V = RI$.
+Substituting into \cref{eq:si-waves}, the common factor $I/(2\sqrt{Z_r})$ cancels in the ratio:
+\begin{equation}
+  \Gamma = \frac{b}{a} = \frac{RI - Z_rI}{RI + Z_rI} = \frac{R - Z_r}{R + Z_r} .
+  \label{eq:si-gamma}
+\end{equation}
+The same formula holds with any impedance $Z_L$ in place of $R$.
+
+\begin{example}[Reflection coefficients by hand]\label{ex:si-gamma}
+  With $Z_r = \SI{50}{\ohm}$:
+  \begin{itemize}
+    \item a matched load, $R = \SI{50}{\ohm}$: $\Gamma = 0$. Nothing comes back: this is the termination that defines
+      S-parameters;
+    \item $R = \SI{100}{\ohm}$: $\Gamma = 50/150 = 1/3$. The reflected power is $\abs\Gamma^2 = 1/9$, that is $11\%$ of the
+      incident power, and $89\%$ is absorbed;
+    \item $R = \SI{25}{\ohm}$: $\Gamma = -25/75 = -1/3$, the same power but with the opposite sign of the reflected
+      voltage;
+    \item a short circuit, $R = 0$: $\Gamma = -1$; an open circuit, $R\to\infty$: $\Gamma = +1$. All the power is
+      reflected;
+    \item a \SI{55}{\ohm} trace seen from a \SI{50}{\ohm} reference (a $10\%$ impedance error, typical of a board
+      manufacturing tolerance): $\Gamma = 5/105 = 0.048$, a reflected power of $0.2\%$.
+  \end{itemize}
+  In decibels, $-20\log_{10}\abs\Gamma$ is called the \emph{return loss}: $9.5$\,dB for $\Gamma = 1/3$ and $26$\,dB for
+  the \SI{55}{\ohm} trace. A passive resistor ($R\ge0$) always gives $\abs\Gamma\le1$.
+\end{example}
+
+\subsection{Two-ports and the scattering matrix}
+
+A block with two ports has two incident waves $a_1$, $a_2$ and two outgoing waves $b_1$, $b_2$, each defined at its own
+port by \cref{eq:si-waves}. Because the block is linear, each outgoing wave is a linear combination of the incident
+ones:
+\begin{equation}
+  \begin{pmatrix} b_1\\ b_2\end{pmatrix} = \begin{pmatrix} S_{11} & S_{12}\\ S_{21} & S_{22}\end{pmatrix}
+  \begin{pmatrix} a_1\\ a_2\end{pmatrix}, \qquad \text{that is}\quad \vec b = \Mat S\,\vec a .
+  \label{eq:si-S}
+\end{equation}
+Each entry has a direct meaning. Send a wave into port 1 and terminate port 2 in a matched load, so that $a_2 = 0$:
+then $S_{11} = b_1/a_1$ is the reflection seen at port 1, and $S_{21} = b_2/a_1$ is the transmission from port 1 to
+port 2. Similarly $S_{22}$ and $S_{12}$ with the roles exchanged. In SI, $\abs{S_{21}}$ in decibels is the
+\emph{insertion loss} of a channel (the attenuation of the signal), and $\abs{S_{11}}$ its return loss. The
+same definitions extend to any number of ports: $S_{mq}$ is the wave coming out of port $m$ when a unit wave enters
+port $q$ and every other port is matched. A coupled pair of lines, with two conductors at each end, is a four-port.
+
+\begin{example}[A matched line section]\label{ex:si-matched}
+  Take a lossless line of characteristic impedance $Z_c = Z_r = \SI{50}{\ohm}$ and length $\ell$. A wave entering port 1
+  travels along the line without reflection (the line has the same impedance as the reference) and arrives at port
+  2 after a delay $\tau = \ell/v$, where it leaves the block into the matched load. In the frequency domain a delay
+  $\tau$ is a factor $\ee^{-\jj\omega\tau} = \ee^{-\jj\beta\ell}$, with $\beta = \omega/v$. Therefore
+  \[
+    \Mat S = \begin{pmatrix} 0 & \ee^{-\jj\beta\ell}\\ \ee^{-\jj\beta\ell} & 0\end{pmatrix}.
+  \]
+  For a \SI{10}{cm} microstrip with $\epseff = 3.26$, $\tau = \SI{602}{ps}$, and at \SI{16}{GHz} the phase of $S_{21}$ is
+  $-2\pi\times16\times10^{9}\times602\times10^{-12} = \SI{-60.5}{rad}$, almost ten full turns. If the line has losses,
+  the wave also decays: $S_{21} = \ee^{-\gamma\ell}$ with $\gamma = \alpha + \jj\beta$, and
+  $\abs{S_{21}} = \ee^{-\alpha\ell}$. \Cref{ch:tlines} computes $\gamma$ and also the case $Z_c\ne Z_r$, where
+  reflections appear at both ends.
+\end{example}
+
+\begin{example}[A series resistor]\label{ex:si-series}
+  Put a resistor $R$ in series in one conductor between two \SI{50}{\ohm} ports. Drive port 1 with port 2 matched: port
+  2 sees a load $Z_r$, so port 1 sees $R + Z_r$, and by \cref{eq:si-gamma}
+  $S_{11} = (R + Z_r - Z_r)/(R + 2Z_r) = R/(R + 2Z_r)$. The current $I$ through the resistor is the same at both ports,
+  and the voltage at port 2 is $Z_rI$; with \cref{eq:si-waves} at port 2 (where $a_2 = 0$ and the current into port 2
+  is $-I$) this gives $b_2 = Z_rI/\sqrt{Z_r}$, while $a_1 = (R + 2Z_r)I/(2\sqrt{Z_r})$. Hence
+  \[
+    S_{21} = \frac{2Z_r}{R + 2Z_r}, \qquad S_{11} = \frac{R}{R + 2Z_r} .
+  \]
+  For $R = \SI{10}{\ohm}$: $S_{11} = 0.091$, $S_{21} = 0.909$. Then $\abs{S_{11}}^2 + \abs{S_{21}}^2 = 0.835 < 1$: the
+  remaining $16.5\%$ of the incident power is dissipated in the resistor.
+\end{example}
+
+\subsection{Reciprocity, passivity, losslessness}
+
+Three properties of the S-matrix follow from physics and are used throughout the book to check results.
+
+\emph{Reciprocity.} A block made of linear, isotropic materials (metals, ordinary dielectrics; not magnetised
+ferrites, not amplifiers) transmits equally in both directions: $S_{mq} = S_{qm}$, that is $\Mat S = \Mat S^\T$. This
+is a consequence of the Lorentz reciprocity theorem of electromagnetics \parencite[ch.~4]{Pozar2012}. The line and
+the series resistor above are reciprocal ($S_{12} = S_{21}$).
+
+\emph{Passivity.} A block without a source of energy cannot give out more power than it receives. The incident power
+summed over all ports is $\sum_q\abs{a_q}^2 = \vec a^{\mathsf H}\vec a$ (the superscript $\mathsf H$ is the conjugate
+transpose), and the outgoing power is $\vec b^{\mathsf H}\vec b = \vec a^{\mathsf H}\Mat S^{\mathsf H}\Mat S\,\vec a$.
+Passivity asks $\vec a^{\mathsf H}\Mat S^{\mathsf H}\Mat S\,\vec a\le\vec a^{\mathsf H}\vec a$ for every combination of
+incident waves $\vec a$. This holds if and only if every eigenvalue of $\Mat S^{\mathsf H}\Mat S$ is at most one, that
+is, if the largest singular value of $\Mat S$ is at most one:
+\begin{equation}
+  \sigma_{\max}(\Mat S)\le1 .
+  \label{eq:si-passive}
+\end{equation}
+Note that checking $\abs{S_{mq}}\le1$ entry by entry is not enough: the worst case is a particular combination of
+incident waves, the leading singular vector.
+
+\emph{Losslessness.} If the block dissipates nothing, outgoing power equals incident power for every $\vec a$, and
+$\Mat S^{\mathsf H}\Mat S = \Mat I$: the S-matrix is unitary. For a lossless reciprocal two-port this gives
+$\abs{S_{11}}^2 + \abs{S_{21}}^2 = 1$ at every frequency. The matched lossless line of \cref{ex:si-matched} satisfies
+it; the series resistor of \cref{ex:si-series} does not, as it should not.
+
+These three properties are cheap to test on any computed S-matrix and catch many errors: checks 7, 10 and 11 of this
+project test them on the results of the 3D solver (\cref{ch:fem3d,ch:combiner,ch:channel}). They are not sufficient, though. A sign error in
+the time convention (\cref{sec:si-convention}) replaces $\Mat S$ by its complex conjugate $\Mat S^*$, which is unitary,
+reciprocal and passive whenever $\Mat S$ is. Only a comparison of \emph{phases} with an exact reference catches it.
+
+\subsection{Touchstone files}
+
+S-parameters are exchanged between tools in the Touchstone format \parencite{Touchstone2009}, a plain text file whose
+extension gives the number of ports: \code{.s2p}, \code{.s4p}, and so on. An option line starting with \code{\#} states
+the frequency unit, the parameter type, the number format and the reference impedance; each following line holds a
+frequency and the matrix entries at that frequency. A two-port file in real--imaginary format reads
+\begin{center}
+\begin{minipage}{0.86\linewidth}
+\small
+\begin{verbatim}
+! 10 cm FR-4 microstrip, 50 Ohm ports
+# GHz S RI R 50
+1.0   re11 im11   re21 im21   re12 im12   re22 im22
+2.0   ...
+\end{verbatim}
+\end{minipage}
+\end{center}
+with, on each line, the frequency followed by $S_{11}$, $S_{21}$, $S_{12}$, $S_{22}$ (real and imaginary parts). The
+order $S_{21}$ before $S_{12}$ is an exception kept for historical reasons for two-ports; files with more ports list
+the matrix row by row. Other formats are magnitude--angle (\code{MA}) and decibel--angle (\code{DB}). Touchstone
+assumes the time convention $\ee^{+\jj\omega t}$, the one used in this book. The module \code{sparams} writes and reads
+these files.
+
+\begin{insummary}
+At each port the voltage and current are replaced by an incident wave $a = (V + Z_rI)/(2\sqrt{Z_r})$ and an outgoing
+wave $b = (V - Z_rI)/(2\sqrt{Z_r})$, with $\abs a^2 - \abs b^2$ the power absorbed; $\vec b = \Mat S\vec a$. A load $R$
+has $\Gamma = (R - Z_r)/(R + Z_r)$; a matched line has $S_{21} = \ee^{-\gamma\ell}$. Reciprocity is $\Mat S = \Mat S^\T$,
+passivity $\sigma_{\max}(\Mat S)\le1$, losslessness $\Mat S^{\mathsf H}\Mat S = \Mat I$; none of them detects a
+conjugated $\Mat S$. S-matrices travel as Touchstone files.
+\end{insummary}
+
+%======================================================================================================================
+\section{Cascading blocks}
+\label{sec:si-cascade}
+
+\subsection{Two blocks, one bounce at a time}
+
+Connect two two-ports $\Mat A$ and $\Mat B$ in a chain: port 2 of $\Mat A$ is joined to port 1 of $\Mat B$, with
+the same reference impedance on both sides of the joint. We want the S-matrix of the combination, from the outer port
+1 of $\Mat A$ to the outer port 2 of $\Mat B$. Let us first compute its transmission coefficient by following a wave,
+as in \cref{fig:si-bounce}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm]
+    \draw[thick, fill=sorange!20] (0,0) rectangle (2,2.6); \node at (1,1.3) {$\Mat A$};
+    \draw[thick, fill=sblue!15] (5,0) rectangle (7,2.6); \node at (6,1.3) {$\Mat B$};
+    \draw[thick] (2,1.9) -- (5,1.9); \draw[thick] (2,0.7) -- (5,0.7);
+    \draw[thick] (-1,1.3) -- (0,1.3); \draw[thick] (7,1.3) -- (8,1.3);
+    \node[font=\scriptsize, anchor=east] at (-1,1.3) {in: $1$};
+    % bounces
+    \draw[-{Stealth[length=1.4mm]}, sblue] (2.1,2.3) -- node[above, font=\scriptsize] {$A_{21}$} (4.9,2.15);
+    \draw[-{Stealth[length=1.4mm]}, sred] (4.9,2.05) -- node[below, font=\scriptsize, pos=0.5] {$A_{21}B_{11}$} (2.1,1.65);
+    \draw[-{Stealth[length=1.4mm]}, sblue] (2.1,1.5) -- node[below, font=\scriptsize, pos=0.55] {$A_{21}B_{11}A_{22}$} (4.9,1.1);
+    \draw[-{Stealth[length=1.4mm]}, sred, densely dotted] (4.9,0.95) -- (2.1,0.55);
+    \node[font=\scriptsize] at (3.5,0.25) {\dots};
+    \draw[-{Stealth[length=1.4mm]}] (7.05,2.15) -- (8.4,2.15) node[right, font=\scriptsize] {$A_{21}B_{21}$};
+    \draw[-{Stealth[length=1.4mm]}] (7.05,1.1) -- (8.4,1.1) node[right, font=\scriptsize] {$A_{21}B_{11}A_{22}B_{21}$};
+    \node[font=\scriptsize, align=center] at (3.5,-0.45) {joint (same reference impedance on both sides)};
+  \end{tikzpicture}
+  \caption{Two blocks in a chain. A unit wave entering $\Mat A$ is transmitted into the joint ($A_{21}$), partly
+    transmitted through $\Mat B$ ($\times B_{21}$) and partly reflected back ($\times B_{11}$), then reflected again by
+    $\Mat A$ ($\times A_{22}$), and so on. The total transmission is the sum of all the paths, a geometric series.}
+  \label{fig:si-bounce}
+\end{figure}
+
+A unit wave enters $\Mat A$ at its port 1 (and nothing enters from the right). A wave $A_{21}$ leaves $\Mat A$ into the
+joint. At $\Mat B$, a part $A_{21}B_{21}$ is transmitted to the output, and a part $A_{21}B_{11}$ is reflected back
+towards $\Mat A$. There, $A_{22}$ of it is reflected again towards $\Mat B$: a wave $A_{21}B_{11}A_{22}$, of which
+$A_{21}B_{11}A_{22}B_{21}$ reaches the output, and so on. Each round trip in the joint multiplies the wave by the
+same factor $B_{11}A_{22}$. Adding all the transmitted contributions,
+\begin{equation}
+  S_{21} = A_{21}B_{21}\bigl(1 + B_{11}A_{22} + (B_{11}A_{22})^2 + \cdots\bigr) = \frac{B_{21}A_{21}}{1 - A_{22}B_{11}} .
+  \label{eq:si-S21cascade}
+\end{equation}
+The geometric series converges because, for passive blocks, $\abs{A_{22}B_{11}} < 1$ (unless both are total reflectors,
+a lossless resonator, which is a genuinely singular situation). The same bookkeeping gives the reflection at the input:
+the direct reflection $A_{11}$ plus every wave that went into the joint and eventually came back out through $\Mat A$,
+\[
+  S_{11} = A_{11} + \frac{A_{12}B_{11}A_{21}}{1 - A_{22}B_{11}} ,
+\]
+and symmetrically for $S_{12}$ and $S_{22}$.
+
+\subsection{The star product}
+
+For blocks with several ports on each side (a coupled pair, a multimode waveguide) the entries become matrices: $\Mat
+A_{11}$ maps the incident waves of the left ports of $\Mat A$ to its outgoing waves at the same ports, and so on. The
+order of factors now matters, and the geometric series becomes a matrix series summed by a matrix inverse. The result,
+the \emph{Redheffer star product} $\Mat S = \Mat A\star\Mat B$ \parencite{Redheffer1962}, is
+\begin{equation}
+  \begin{aligned}
+    \Mat S_{11} &= \Mat A_{11} + \Mat A_{12}(\Mat I - \Mat B_{11}\Mat A_{22})^{-1}\Mat B_{11}\Mat A_{21}, &
+    \Mat S_{12} &= \Mat A_{12}(\Mat I - \Mat B_{11}\Mat A_{22})^{-1}\Mat B_{12},\\
+    \Mat S_{21} &= \Mat B_{21}(\Mat I - \Mat A_{22}\Mat B_{11})^{-1}\Mat A_{21}, &
+    \Mat S_{22} &= \Mat B_{22} + \Mat B_{21}(\Mat I - \Mat A_{22}\Mat B_{11})^{-1}\Mat A_{22}\Mat B_{12}.
+  \end{aligned}
+  \label{eq:si-star}
+\end{equation}
+For one port on each side these are the scalar formulas above. The only matrix inverted is $\Mat I - \Mat B_{11}\Mat
+A_{22}$, the \enquote{round trip in the joint}, which is well conditioned for passive blocks. The whole channel is the
+star product of all its blocks, taken in order; the product is associative, so the order of evaluation does not
+matter. The function \code{tline.cascade} implements \cref{eq:si-star}.
+
+\subsection{The alternative: transfer matrices, and why we avoid them}
+
+There is a more familiar way to chain blocks. Rearrange the two equations of a two-port so that the waves at port 1
+are expressed in terms of the waves at port 2. Solving $b_2 = S_{21}a_1 + S_{22}a_2$ for $a_1$ and substituting into
+$b_1 = S_{11}a_1 + S_{12}a_2$ gives
+\begin{equation}
+  \begin{pmatrix} b_1\\ a_1\end{pmatrix} = \Mat T\begin{pmatrix} a_2\\ b_2\end{pmatrix},\qquad
+  \Mat T = \frac{1}{S_{21}}\begin{pmatrix} S_{12}S_{21} - S_{11}S_{22} & S_{11}\\ -S_{22} & 1\end{pmatrix} .
+  \label{eq:si-T}
+\end{equation}
+At a joint, the waves leaving block $\Mat A$ at its port 2 are those entering block $\Mat B$ at its port 1, so the
+vector on the right for $\Mat A$ is the vector on the left for $\Mat B$, and the transfer matrix of the chain is simply
+the product $\Mat T_A\Mat T_B$. (The chain or ABCD matrix of \cref{ch:tlines}, which relates voltages and currents,
+works in the same way.) Matrix multiplication is attractive; so why not use it?
+
+Look at the factor $1/S_{21}$ in \cref{eq:si-T}. For a matched lossy line, $S_{21} = \ee^{-\gamma\ell}$ and
+$\Mat T = \operatorname{diag}(\ee^{-\gamma\ell}, \ee^{+\gamma\ell})$: one entry decays and one grows with the length.
+The product of many such matrices has entries of size $\ee^{\alpha\ell_{\text{total}}}$, and recovering the S-matrix
+from it requires subtracting numbers of that size from each other. For example the backward transmission is
+recovered as $S_{12} = T_{11} - T_{12}T_{21}/T_{22}$, where both terms on the right are of size
+$\abs{\Gamma}^2\ee^{\alpha\ell}$ ($\Gamma$ the reflection at the ends) while their difference is of size $\ee^{-\alpha\ell}$.
+In floating-point arithmetic with relative precision $\epsilon = 2.2\times10^{-16}$, the error of such a difference is
+$\epsilon$ times the size of the terms, so the relative error of $S_{12}$ is about
+$\epsilon\,\abs\Gamma^2\ee^{2\alpha\ell}$. In decibels, $\ee^{2\alpha\ell} = 10^{\mathrm{IL}/10}$, where IL is the
+insertion loss of the chain: every \SI{10}{dB} of loss costs one decimal digit of $S_{12}$.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{semilogyaxis}[sifem, width=0.72\linewidth, height=0.48\linewidth, xlabel={insertion loss of the chain [dB]},
+        ylabel={relative error}, xmin=0, xmax=285, ymin=1e-17, ymax=1e12, ytick={1e-16,1e-12,1e-8,1e-4,1,1e4,1e8,1e12},
+        legend pos=north west, legend cell align=left]
+      \addplot[sred, thick] table[x=il, y=tS12] {../figures/data/ch01_cascade.dat};
+      \addlegendentry{T-matrices: $S_{12}$}
+      \addplot[sred, thick, densely dashed] table[x=il, y=tS21] {../figures/data/ch01_cascade.dat};
+      \addlegendentry{T-matrices: $S_{21}$}
+      \addplot[sblue, thick] table[x=il, y=sS12] {../figures/data/ch01_cascade.dat};
+      \addlegendentry{star product: $S_{12}$ (and $S_{21}$)}
+      \addplot[sgray, dotted, thick, domain=0:285, samples=40] {2.2e-18*10^(x/10)};
+      \addlegendentry{$\epsilon\,\abs{\Gamma}^2\,10^{\mathrm{IL}/10}$}
+    \end{semilogyaxis}
+  \end{tikzpicture}
+  \caption{Cascading $N = 1,\dots,100$ sections of \SI{5}{cm} of a lossy \SI{61}{\ohm} line on \SI{50}{\ohm} ports
+    (\SI{2.8}{dB} per section at \SI{20}{GHz}, end reflection $\abs\Gamma\approx0.1$), compared with the exact S-matrix
+    of one line of the total length. With transfer matrices (red) the forward transmission $S_{21} = 1/T_{22}$ stays
+    accurate, but the backward transmission $S_{12}$ loses one digit per \SI{10}{dB} of loss, as predicted (dotted),
+    and is meaningless beyond \SI{160}{dB}; the computed matrix is then not even reciprocal. The star product (blue)
+    stays at round-off, growing only linearly with the number of sections. Data:
+    \code{book/scripts/ch01\_cascade.py}.}
+  \label{fig:si-cascade}
+\end{figure}
+
+\Cref{fig:si-cascade} shows the effect on a concrete computation. A mismatched lossy line is cut into sections of
+\SI{5}{cm}, and the sections are chained both ways. With transfer matrices, $S_{12}$ has a relative error of
+$8\times10^{-13}$ after \SI{56}{dB} of loss, $2\times10^{-7}$ after \SI{112}{dB}, and $0.26$ after \SI{168}{dB}; the
+dotted prediction follows it. With the star product the error stays below $3\times10^{-13}$ throughout.
+
+We should be honest about when this matters. A two-port board channel rarely has more than 30 to \SI{40}{dB} of loss
+at the frequencies of interest, and there the transfer-matrix route loses only three or four of its sixteen digits.
+The problem becomes real in two situations. First, when a block carries \emph{evanescent} modes (higher-order modes
+below cut-off in a waveguide or 3D port, kept in the cascade to model close interactions): their $\alpha\ell$ can be
+in the hundreds even for short sections, and $\Mat T$ overflows. Second, when $S_{21} = 0$ exactly at some frequency
+(a resonant stub that blocks transmission completely), $\Mat T$ does not exist at all. The star product has neither
+problem and costs the same, so the code uses it everywhere.
+
+\begin{insummary}
+Chaining two blocks adds up the multiple reflections in the joint, a geometric series: $S_{21} = B_{21}A_{21}/(1 -
+A_{22}B_{11})$, and the matrix form is the star product \eqref{eq:si-star}, which only inverts the well-conditioned
+round-trip matrix $\Mat I - \Mat B_{11}\Mat A_{22}$. Transfer matrices multiply nicely but contain $\ee^{+\alpha\ell}$,
+and lose one digit per \SI{10}{dB} of loss; they fail for evanescent modes and for $S_{21} = 0$.
+\end{insummary}
+
+%======================================================================================================================
+\section{The time convention}
+\label{sec:si-convention}
+
+\subsection{Two conventions for the same physics}
+
+A time-harmonic field is written as the real part of a complex amplitude times a complex exponential. Electrical
+engineering, and this book, write
+\[
+  v(t) = \sqrt2\,\Real\bigl(V\,\ee^{\jj\omega t}\bigr),
+\]
+with $\jj$ the imaginary unit (the letter $i$ being reserved for current), and the factor $\sqrt2$ because $V$ is an
+rms phasor. Physics and most of the optics and photonics literature write instead $\Real\bigl(V\ee^{-\mathrm i\omega
+t}\bigr)$. Both describe the same real signal; they differ only in which of two complex-conjugate amplitudes is
+stored. Taking the complex conjugate of the physicist's amplitude gives the engineer's. In formulas, every expression
+transforms by the rule
+\begin{equation}
+  \mathrm i\ \longrightarrow\ -\jj ,
+  \label{eq:si-itoj}
+\end{equation}
+applied everywhere, including inside the material parameters.
+
+\subsection{What the rule changes}
+
+With $\ee^{\jj\omega t}$, a time derivative is a multiplication by $+\jj\omega$, and a wave travelling towards $+z$ is
+$\ee^{\jj(\omega t - \beta z)}$, so its spatial factor is $\ee^{-\jj\beta z}$, or $\ee^{-\gamma z}$ with
+$\gamma = \alpha + \jj\beta$ when it decays. The physicist writes the same wave $\ee^{\mathrm i(kz - \omega t)}$, with
+spatial factor $\ee^{+\mathrm ikz}$. A lossy dielectric has $\varepsilon = \varepsilon'(1 - \jj\tand)$ here and
+$\varepsilon'(1 + \mathrm i\tand)$ in physics: both say that the material absorbs energy. A resistor in series with an
+inductor has impedance $R + \jj\omega L$ here and $R - \mathrm i\omega L$ in physics. \Cref{tab:si-conventions}
+collects the correspondences that appear in this book.
+
+\begin{table}[t]
+  \centering\small
+  \caption{The same physics in the two time conventions. Each right-hand entry follows from the left-hand one by
+    $\jj\to-\mathrm i$ (or each left-hand entry from the right-hand one by $\mathrm i\to-\jj$).}
+  \label{tab:si-conventions}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    & engineering, $\ee^{+\jj\omega t}$ (this book) & physics, $\ee^{-\mathrm i\omega t}$\\
+    \midrule
+    time derivative & $\partial_t\to\jj\omega$ & $\partial_t\to-\mathrm i\omega$\\
+    wave towards $+z$ & $\ee^{-\gamma z} = \ee^{-\alpha z}\ee^{-\jj\beta z}$ & $\ee^{\mathrm ikz}$, $k = \beta + \mathrm i\alpha$\\
+    lossy permittivity & $\varepsilon'(1 - \jj\tand)$, $\Imag\varepsilon\le0$ & $\varepsilon'(1 + \mathrm i\tand)$, $\Imag\varepsilon\ge0$\\
+    impedances & $R + \jj\omega L$, $\;1/(\jj\omega C)$ & $R - \mathrm i\omega L$, $\;\mathrm i/(\omega C)$\\
+    Faraday's law & $\curl\Ev = -\jj\omega\mu\Hv$ & $\curl\Ev = \mathrm i\omega\mu\Hv$\\
+    a delay $\tau$ & $\ee^{-\jj\omega\tau}$ & $\ee^{\mathrm i\omega\tau}$\\
+    S-parameters & $\Mat S$ & $\Mat S^*$ (complex conjugate)\\
+    causal response & analytic for $\Imag\omega<0$ & analytic for $\Imag\omega>0$\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Two consequences deserve emphasis. First, S-parameters computed in one convention are the complex conjugates of
+those computed in the other. Touchstone files, network analysers and SI tools all assume $\ee^{+\jj\omega t}$, so a
+solver written in the physics convention must conjugate its results before writing them, or every phase in the file
+has the wrong sign. Second, as noted above, a conjugated S-matrix is still unitary, reciprocal and passive, so energy
+and reciprocity checks are blind to a convention error. In this project the convention is tested by comparing
+\emph{complex} values with exact references: the phase of $S_{21} = \ee^{-\jj\beta L}$ of an empty waveguide (check 6),
+a dielectric step (check 8), and the $+90$° phase difference of the waveguide hybrid of \cref{ch:combiner} (check 12).
+
+\begin{insummary}
+This book uses $\ee^{+\jj\omega t}$: waves $\ee^{-\gamma z}$, $\gamma = \alpha + \jj\beta$, losses with negative imaginary parts,
+$Z = R + \jj\omega L$. The physics convention $\ee^{-\mathrm i\omega t}$ is obtained by $\mathrm i\to-\jj$ and conjugates
+every S-parameter. Only phase comparisons with exact references detect a convention error.
+\end{insummary}
+
+%======================================================================================================================
+\section{From \texorpdfstring{$S_{21}(f)$}{S21(f)} to the eye diagram}
+\label{sec:si-time}
+
+\subsection{The channel in frequency}
+
+Once the blocks are cascaded, the channel is a single S-matrix per frequency. When the driver and the receiver are
+both matched to the reference impedance, the voltage that reaches the receiver is $S_{21}$ times the voltage the
+driver would deliver into a matched load (we show this in \cref{ch:channel}). So $S_{21}(f)$ is the transfer function of the
+channel: we write $H(f) = S_{21}(f)$.
+
+\Cref{fig:si-s21} shows $\abs{S_{21}}$ for microstrip lines of three lengths on an FR-4 board, computed with the line
+model of \cref{ch:tlines} (the cross-section's $L$ and $C$ from the finite element solver of
+\cref{ch:fem-static}, a causal model of the laminate's loss, and the conductor resistance and internal inductance
+computed by the eddy-current solver of \cref{ch:skin}). The loss grows with frequency and in proportion to length: at
+the Nyquist frequency of \SI{16}{GHz} the \SI{5}{cm}, \SI{10}{cm} and \SI{20}{cm} lines lose \SI{2.5}{dB}, \SI{5.1}{dB} and
+\SI{10.1}{dB}. A loss of \SI{10}{dB} means that only $10^{-10.1/20} = 31\%$ of the amplitude of a \SI{16}{GHz}
+component arrives, while the low frequencies pass almost untouched.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.72\linewidth, height=0.46\linewidth, xlabel={frequency [\si{GHz}]},
+        ylabel={$\abs{S_{21}}$ [dB]}, xmin=0, xmax=50, ymin=-30, ymax=1, legend pos=south west,
+        legend cell align=left]
+      \addplot[sblue, thick] table[x=f, y=s21_5] {../figures/data/ch01_s21.dat};
+      \addlegendentry{\SI{5}{cm}}
+      \addplot[sgreen, thick] table[x=f, y=s21_10] {../figures/data/ch01_s21.dat};
+      \addlegendentry{\SI{10}{cm}}
+      \addplot[sred, thick] table[x=f, y=s21_20] {../figures/data/ch01_s21.dat};
+      \addlegendentry{\SI{20}{cm}}
+      \addplot[sgray, dashed] coordinates {(16,-30) (16,1)};
+      \node[font=\scriptsize, sgray, anchor=west] at (axis cs:16.3,-2) {$f_N$ at \SI{32}{Gb/s}};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Insertion loss of a \SI{50}{\ohm} FR-4 microstrip ($w = \SI{0.92}{mm}$ on $h = \SI{0.5}{mm}$, copper
+    \SI{35}{\micro m} thick, $\epsr = 4.4$, $\tand = 0.02$ at \SI{1}{GHz} with the causal Djordjevic--Sarkar model of
+    \cref{ch:tlines}) for three lengths, on \SI{50}{\ohm} ports. The conductor loss of strip and ground plane is computed
+    by the eddy-current solver of \cref{ch:skin}; surface roughness is not included. Dashed: the Nyquist frequency of PCI Express 5.0. Data:
+    \code{book/scripts/ch01\_channel.py}.}
+  \label{fig:si-s21}
+\end{figure}
+
+\subsection{The channel in time}
+
+What does this do to the bits? The inverse Fourier transform of $H(f)$ is the \emph{impulse response} $h(t)$ of the
+channel. More useful is the \emph{pulse response} $p(t)$, the received waveform when the driver sends a single
+bit of one unit interval (with realistic rounded edges) and nothing else. Because the channel is linear, the received
+waveform for any bit stream is the sum of copies of the pulse response, one per bit, shifted by multiples of the unit
+interval and multiplied by $\pm A$.
+
+\Cref{fig:si-pulse}a shows the pulse responses of the three lines at \SI{32}{Gb/s}, each shifted by its own delay. The
+\SI{5}{cm} line returns a pulse of $89\%$ of the transmitted height, barely wider than one unit interval. The
+\SI{20}{cm} line returns only $57\%$, followed by a long tail that lasts several unit intervals: the high frequencies
+that made the edges sharp have been attenuated, and the energy of the bit is spread in time. This tail adds to the
+following bits: inter-symbol interference. \Cref{fig:si-pulse}b shows forty bits sent through the \SI{20}{cm} line.
+The run of five ones between 11 and 16\,UI climbs steadily to \SI{+0.45}{V}; the single zero that follows it dips
+only to \SI{-0.11}{V}, because the tail of the preceding ones is still arriving; and the isolated one at 25\,UI, after
+two zeros, reaches only \SI{+0.14}{V}. What the receiver sees in a given unit interval depends on
+the bits before it.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=1 by 2, vertical sep=24mm}, width=0.9\linewidth, height=0.36\linewidth,
+        grid=major, legend cell align=left]
+      \nextgroupplot[xlabel={time after the arrival of the bit [UI]}, ylabel={$p(t)$ [V]}, xmin=-2, xmax=12,
+          ymin=-0.05, ymax=1.0, legend pos=north east, title={\footnotesize (a) pulse response, one bit of \SI{1}{V}}]
+        \addplot[sblue, thick] table[x expr=\thisrow{t}-9.59, y=p5] {../figures/data/ch01_pulse.dat};
+        \addlegendentry{\SI{5}{cm}}
+        \addplot[sgreen, thick] table[x expr=\thisrow{t}-19.05, y=p10] {../figures/data/ch01_pulse.dat};
+        \addlegendentry{\SI{10}{cm}}
+        \addplot[sred, thick] table[x expr=\thisrow{t}-37.98, y=p20] {../figures/data/ch01_pulse.dat};
+        \addlegendentry{\SI{20}{cm}}
+        \addplot[sgray, thin, dashed, const plot] coordinates {(-2,0) (0,0) (0,1) (1,1) (1,0) (12,0)};
+      \nextgroupplot[xlabel={time [UI]}, ylabel={voltage [V]}, xmin=0, xmax=40, ymin=-0.6, ymax=0.6,
+          legend style={at={(1,1.02)}, anchor=south east}, legend columns=2,
+          title style={at={(0,1.02)}, anchor=south west}, title={\footnotesize (b) forty bits through \SI{20}{cm}}]
+        \addplot[sgray, thick] table[x=t, y=tx] {../figures/data/ch01_bits.dat};
+        \addlegendentry{transmitted}
+        \addplot[sred, thick] table[x=t, y=rx] {../figures/data/ch01_bits.dat};
+        \addlegendentry{received}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The FR-4 lines of \cref{fig:si-s21} at \SI{32}{Gb/s}. (a) Pulse responses to a single bit of \SI{1}{V}
+    with a rise time of $0.3$\,UI (dashed: an ideal bit), each shifted by the delay of its line. Longer lines return a
+    lower, wider pulse with a tail over several unit intervals. (b) A stretch of a PRBS15 bit stream (swing \SI{1}{V})
+    before and after the \SI{20}{cm} line; the received waveform is shifted back by the line delay (38.0\,UI) so that
+    each received bit lies under the bit that caused it. Data: \code{book/scripts/ch01\_channel.py}.}
+  \label{fig:si-pulse}
+\end{figure}
+
+\subsection{The eye diagram}
+
+The receiver samples the waveform once per unit interval and compares it with a threshold. To see at a glance whether
+this can work, SI engineers cut the received waveform into slices of one or two unit intervals and overlay them all.
+The picture, called the \emph{eye diagram} (\cref{fig:si-eye}), shows an opening in the middle, the \emph{eye}, if
+every one is above every zero at some sampling instant. The vertical opening is the voltage margin (\emph{eye
+height}) and the horizontal opening the timing margin (\emph{eye width}). A long pseudo-random bit sequence (PRBS)
+is used as input because it contains every short pattern of bits, including the worst ones.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=0.62\linewidth, height=0.44\linewidth, scale only axis=false, xmin=-1, xmax=1, ymin=-0.6,
+        ymax=0.6, xlabel={time from the sampling instant [UI]}, ylabel={received voltage [V]}, axis on top,
+        xtick={-1,-0.5,0,0.5,1}, ytick={-0.6,-0.4,...,0.6}]
+      \addplot graphics[xmin=-1, xmax=1, ymin=-0.6, ymax=0.6] {../figures/data/ch01_eye.pdf};
+      \draw[sred, thick, {Stealth[length=1.5mm]}-{Stealth[length=1.5mm]}] (axis cs:0,-0.083) -- (axis cs:0,0.083);
+      \node[sred, font=\scriptsize, anchor=west, fill=white, inner sep=1pt] at (axis cs:0.05,0.0) {eye height \SI{166}{mV}};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Eye diagram of the \SI{20}{cm} FR-4 line at \SI{32}{Gb/s} (PRBS15, transmitted swing \SI{1}{V}, no
+    equalisation): 1500 overlaid two-unit-interval slices of the received waveform, centred on the best sampling
+    instant. The eye is open, but only by \SI{166}{mV} (\SI{17}{\%} of the swing) and over $0.59$\,UI. The same
+    channel at \SI{10}{cm} gives \SI{558}{mV} and $0.89$\,UI. Data: \code{book/scripts/ch01\_channel.py}.}
+  \label{fig:si-eye}
+\end{figure}
+
+For the lines of \cref{fig:si-s21} at \SI{32}{Gb/s}, the eye height is \SI{783}{mV} at \SI{5}{cm}, \SI{558}{mV} at
+\SI{10}{cm} and \SI{166}{mV} at \SI{20}{cm}, for a transmitted swing of \SI{1}{V}. A real link would add equalisation
+(filters in the driver and the receiver that boost the high frequencies and undo part of the loss), noise and jitter;
+the eye diagram is where all these effects are budgeted. The details, the conventions that make the inverse Fourier
+transform accurate, and the checks of the time-domain code are the subject of \cref{ch:channel}. What matters here is the
+chain of reasoning: \emph{field solvers give block S-matrices; the star product gives the channel's $S_{21}(f)$; the
+inverse Fourier transform gives the pulse response; superposition over a bit stream gives the eye.}
+
+\begin{insummary}
+With matched terminations $H(f) = S_{21}(f)$ is the channel's transfer function. Its inverse Fourier transform gives
+the pulse response, whose tail over several unit intervals is inter-symbol interference; overlaying the received bit
+stream gives the eye diagram, whose opening is the margin. On FR-4 at \SI{32}{Gb/s} the unequalised eye closes from
+\SI{783}{mV} at \SI{5}{cm} to \SI{166}{mV} at \SI{20}{cm}.
+\end{insummary}
+
+%======================================================================================================================
+\section{A map of the book and of the code}
+\label{sec:si-map}
+
+The chapters follow the blocks of the channel, from the uniform line to the discontinuity and back to the channel.
+\Cref{tab:si-map} lists, for each chapter, the question it answers, the modules of the \code{sifem} package that
+implement it, and the verification checks (scripts in \code{checks/}, results in \code{RESULTS.md}) that compare the
+modules with exact or closed-form references. There are 21 checks. Seventeen pass completely; four pass most of their
+sub-checks and fail a few, and each failure is kept in the record with its diagnosis rather than hidden by a relaxed
+target. \Cref{app:verification} collects all the checks in one place.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Chapters, modules and checks. A module is described in the chapter that derives its equations; each
+    check compares the module's output with an exact or closed-form reference. A check passes completely unless the
+    fraction of its sub-checks that pass is given in brackets; the failed sub-checks are discussed in the chapter and in
+    \cref{app:verification}.}
+  \label{tab:si-map}
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{29mm}>{\raggedright\arraybackslash}p{27mm}@{}}
+    \toprule
+    Ch. & Question & Modules & Checks\\
+    \midrule
+    1 & What is a channel, an S-matrix, a cascade? & --- & ---\\
+    2 & How do voltage and current travel on a line with given $R$, $L$, $G$, $C$? & \code{tline} & 14\\
+    3 & Where do $L$, $C$, $G$ come from, physically? & --- & ---\\
+    4 & How are $C$, $G$, $L$ computed with finite elements, and how accurately? & \code{mesh2d}, \code{fem2d}, \code{rlgc\_static} & 1, 2\\
+    5 & What are the conductor resistance and internal inductance $R(f)$, $L_{\text{int}}(f)$? & \code{eddy} & 3, 4\\
+    6 & Which mode does a port carry, and what is its impedance? & \code{portmodes} & 5\\
+    7 & How is the S-matrix of a 3D discontinuity computed, with first- and second-order elements? & \code{mesh3d}, \code{fem3d}, \code{sparams}, \code{nedelec2}, \code{portmodes2} & 6, 7, 8, 16, 18 (11/13), 19 (12/13)\\
+    8 & Case study: a \SI{20}{GHz} waveguide hybrid, and how accurate is it? & \code{combiner}, \code{hplane2d} & 11, 12 (16/19), 13, 17, 20 (7/8)\\
+    9 & A microstrip channel: from field solvers to the eye diagram & \code{microstrip3d}, \code{tline}, \code{channel}, \code{si\_metrics} & 9 (5/10), 10, 14, 15, 21\\
+    A & Verification summary & --- & 1--21\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Two remarks on reading the table. The transmission-line model of \cref{ch:tlines} is implemented in \code{tline}, which
+\cref{ch:channel} uses to build the channel; its check (number 14) is summarised at the end of \cref{ch:tlines} because it
+tests exactly the formulas derived there. And the order of the chapters is the order of the physics, not of the code:
+the 2D solvers of \cref{ch:fem-static,ch:skin} feed the line model, the port-mode solver of \cref{ch:ports} feeds the
+3D solver of \cref{ch:fem3d}, and \cref{ch:combiner,ch:channel} put the pieces together.
+
+The four partial failures are worth a sentence each, because they show what the checks are for. Check 9 compares the
+3D microstrip with a quasi-static line model that cannot reach its \SI{0.1}{dB} target at \SI{20}{GHz} on FR-4,
+whatever the solver (the like-for-like full-wave line agrees with the 3D result to \SI{0.002}{dB}); four port-impedance
+sub-checks miss their targets by 3 to 16 per cent. Check 12 finds that first-order elements converge only at order
+one for the hybrid's crossing frequency, because of the re-entrant corners; second-order elements (check 20) reduce
+the error from \SI{12}{MHz} to \SI{0.1}{MHz}, but the error changes sign between two meshes, which the single layer of
+elements across the guide height explains. Check 18 asks for an observed convergence order of three on unstructured
+meshes, and the mesh-to-mesh scatter hides the order (nested meshes show the expected order four). Check 19 misses
+its coax target because the circles are approximated by polygons.
+
+\begin{insummary}
+Chapters 2--5 build the uniform line (theory, then $C$, $G$, $L$, then $R$), Chapters 6--7 the discontinuity (port
+modes, then 3D finite elements of first and second order), Chapters 8--9 apply them. Every module has checks against
+exact references, 21 in all, listed in \code{RESULTS.md} and in \cref{app:verification}; the few sub-checks that
+fail are reported with their diagnosis.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item At \SI{32}{Gb/s} (PCI Express 5.0) a bit lasts \SI{31.25}{ps} and the Nyquist frequency is \SI{16}{GHz}, where the
+    wavelength in FR-4 is about \SI{9}{mm}: traces are transmission lines, vias are 3D field problems, cross-sections
+    are static problems.
+  \item The channel is cut into uniform lines (2D cross-section solver plus line theory) and discontinuities (3D
+    full-wave solver); the cuts sit where a single mode travels.
+  \item Waves $a = (V + Z_rI)/(2\sqrt{Z_r})$, $b = (V - Z_rI)/(2\sqrt{Z_r})$ carry power $\abs a^2 - \abs b^2$; $\vec b =
+    \Mat S\vec a$; a load has $\Gamma = (R - Z_r)/(R + Z_r)$, a matched line $S_{21} = \ee^{-\gamma\ell}$.
+  \item Reciprocal: $\Mat S = \Mat S^\T$; passive: $\sigma_{\max}(\Mat S)\le1$; lossless: $\Mat S$ unitary. A conjugated
+    $\Mat S$ passes all three.
+  \item Blocks are chained with the star product, the closed-form sum of the multiple reflections in each joint;
+    transfer matrices lose one digit per \SI{10}{dB} of loss and fail for evanescent modes.
+  \item The book uses $\ee^{+\jj\omega t}$ (as Touchstone does); the physics convention follows by $\mathrm i\to-\jj$ and
+    conjugates every S-parameter.
+  \item $H(f) = S_{21}(f)$; its inverse transform gives the pulse response, superposition gives the eye diagram.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+\textcite{Bogatin2018} is the gentlest introduction to signal integrity as engineers practise it, with physical
+pictures for reflections, losses and crosstalk and almost no mathematics. \textcite{HallHeck2009} go further, with the
+transmission-line, loss and channel models used in high-speed design, including the eye diagram and equalisation.
+\textcite[ch.~4]{Pozar2012} introduces scattering matrices, reciprocity and losslessness at the level of this chapter;
+\textcite{Kurokawa1965} is the original paper on power waves, and \textcite{MarksWilliams1992} the careful treatment of
+waves and impedances on lossy lines. The star product goes back to \textcite{Redheffer1962}. The Touchstone format is
+defined by \textcite{Touchstone2009}.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[Bit rate and wavelength]
+  A \SI{112}{Gb/s} Ethernet lane uses four-level signalling (PAM4), two bits per symbol. What are the symbol duration
+  and the Nyquist frequency? What is the wavelength at that frequency in a low-loss laminate with $\epsr = 3.0$, and
+  how long is a via of \SI{1.5}{mm} in wavelengths?
+  \answer{\SI{56}{GBd}: \SI{17.9}{ps}, $f_N = \SI{28}{GHz}$; $\lambda = \SI{6.2}{mm}$; the via is a quarter of a
+    wavelength.}
+\end{exercise}
+
+\begin{exercise}[Power waves of a complex load]
+  A load $Z_L = R + \jj X$ terminates a port with real reference $Z_r$. Show that $\abs\Gamma\le1$ if and only if
+  $R\ge0$, and that $\abs\Gamma = 1$ for a pure reactance. Compute $\Gamma$ for a \SI{1}{pF} capacitor at
+  \SI{16}{GHz} on \SI{50}{\ohm}.
+  \answer{$\abs\Gamma^2 = ((R - Z_r)^2 + X^2)/((R + Z_r)^2 + X^2)$. For the capacitor $X = -1/(\omega C) = \SI{-9.95}{\ohm}$
+    and $\Gamma = -0.924 - 0.383\jj$, $\abs\Gamma = 1$.}
+\end{exercise}
+
+\begin{exercise}[A shunt resistor]
+  A resistor $R$ connects the signal conductor to ground between two ports of reference $Z_r$. Derive $S_{11}$ and
+  $S_{21}$ and check that $\abs{S_{11}}^2 + \abs{S_{21}}^2\le1$, with equality only for $R\to\infty$.
+  \hint{Port 1 sees $R\parallel Z_r$; the voltage is the same at both ports.}
+  \answer{$S_{11} = -Z_r/(2R + Z_r)$, $S_{21} = 2R/(2R + Z_r)$.}
+\end{exercise}
+
+\begin{exercise}[Two mismatches]
+  Two identical steps, each with $S_{11} = S_{22} = \pm\Gamma$ (opposite signs on the two sides), $S_{21} = S_{12} =
+  \sqrt{1 - \Gamma^2}$, are separated by a matched lossless line of electrical length $\theta = \beta\ell$. Use the star
+  product to show that the total reflection vanishes when $\theta$ is a multiple of $\pi$, and find its maximum.
+  \hint{The line is $\bigl(\begin{smallmatrix}0 & \ee^{-\jj\theta}\\ \ee^{-\jj\theta} & 0\end{smallmatrix}\bigr)$;
+    cascade step, line, mirrored step.}
+  \answer{$\abs{S_{11}}_{\max} = 2\abs\Gamma/(1 + \Gamma^2)$ at $\theta = \pi/2 + m\pi$.}
+\end{exercise}
+
+\begin{exercise}[Convention check]
+  A solver written in the physics convention returns, for an empty guide of length $L$, $S_{21} = \ee^{+\mathrm ik_zL}$.
+  What should be written in the Touchstone file? A colleague's solver gives $S_{21} = \ee^{+\jj\beta L}$ in the
+  engineering convention and passes the unitarity, reciprocity and passivity checks. What is wrong, and which test
+  would have found it?
+  \answer{$\ee^{-\jj\beta L}$ (the conjugate). The colleague's matrix is conjugated (a sign error in the time
+    convention); only a phase comparison with $\ee^{-\jj\beta L}$ detects it.}
+\end{exercise}
+
+\begin{exercise}[T-matrix of a matched line]
+  Compute $\Mat T$ from \cref{eq:si-T} for the matched lossy line $S_{11} = S_{22} = 0$, $S_{21} = S_{12} = \ee^{-\gamma\ell}$,
+  and check that $\Mat T_{\ell_1}\Mat T_{\ell_2} = \Mat T_{\ell_1+\ell_2}$. With $\alpha\ell = 25$ (the attenuation of a
+  \SI{20}{cm} FR-4 line around \SI{500}{GHz}), what are the sizes of the entries of $\Mat T$?
+  \answer{$\Mat T = \operatorname{diag}(\ee^{-\gamma\ell}, \ee^{\gamma\ell})$; $\ee^{\pm25}\approx 7\times10^{10}$ and
+    $1.4\times10^{-11}$.}
+\end{exercise}

@@ -1,0 +1,15 @@
+# conda env create -f environment.yml && conda activate sifem
+# Versions as used for the results in RESULTS.md (Linux x86_64, conda-forge, December 2026):
+# python 3.12.16, numpy 2.5.5, scipy 1.18.1, matplotlib 3.11.2, gmsh 4.15.2, meshio 5.3.5, scikit-rf 2.3.0.
+name: sifem
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy=2
+  - scipy=1.18
+  - matplotlib=3.11
+  - gmsh=4.15
+  - python-gmsh=4.15
+  - meshio=5.3
+  - scikit-rf=2.3

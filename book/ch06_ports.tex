@@ -1,0 +1,2010 @@
+% Chapter 6: waveport modes and impedance definitions (module sifem/portmodes.py, check 5).
+% Numbers: RESULTS.md, out/check_05.json (checks/check_05_port_modes.py), book/scripts/ch06_*.py
+% (printout of the by-hand numbers in figures/data/ch06_numbers.txt).
+% Forward references to unwritten chapters use the placeholder labels (ch:fem3d) or plain "Chapter 8".
+\chapter{Waveport modes and impedance definitions}\label{ch:ports}
+
+A finite element model of a connector, a via or a waveguide junction is a closed box: it fills a bounded volume
+with tetrahedra. The real device is not closed. Its leads continue into cables, traces or waveguides, waves enter
+through them and leave through them, and the quantity we want, the scattering matrix, is defined in terms of these
+waves. Something must therefore sit at each opening of the box and play the role of the rest of the world: inject
+a known wave, and let every outgoing wave leave without reflection. In commercial solvers this something is the
+\emph{waveport}. This chapter answers the question \emph{what is a waveport made of, and how do we compute it?}
+
+The short answer is: a waveport is the cross-section of a uniform guide, and what it needs are the \emph{modes} of
+that guide, the field patterns that travel along it unchanged except for a factor $\ee^{-\jj\beta z}$. Computing
+the modes is a two-dimensional eigenvalue problem on the port face. Two further questions come with it. A mode is
+defined only up to a complex factor, so we must fix its size (we choose one watt) and its sign (we choose an
+\emph{integration line}). And an engineer wants a characteristic impedance for every port, which for a hollow
+waveguide is not uniquely defined: we will meet three definitions and see why they disagree.
+
+\Cref{fig:pm-port} shows the picture that guides the whole chapter. \Cref{ch:static} computed the line parameters
+of a cross-section from a static problem, valid when the cross-section is small compared with the wavelength. Here
+the cross-section can be of any size: a WR42 waveguide at \SI{20}{GHz} is about two-thirds of a wavelength wide,
+and no static field describes it. We need the full Maxwell equations on the cross-section. We begin with the two
+guides we can solve by hand, the rectangular waveguide (\cref{sec:pm-rect}) and the coax (\cref{sec:pm-coax}). We
+then derive the general eigenproblem (\cref{sec:pm-vector}), explain why it must be discretised with edge
+elements (\cref{sec:pm-edge}) and how it is solved (\cref{sec:pm-solve}), extend it to lossy and layered guides
+(\cref{sec:pm-lossy}), and turn the eigenvector into fields (\cref{sec:pm-fields}). The second half of the chapter
+is about what the 3D solver needs from a mode: orthogonality (\cref{sec:pm-orth}), normalisation and sign
+(\cref{sec:pm-norm}), impedances (\cref{sec:pm-imp}), symmetry planes (\cref{sec:pm-sym}), the failure of the
+method at very low frequency (\cref{sec:pm-lowf}) and the port interface (\cref{sec:pm-to3d}). The chapter ends
+with the verification (\cref{sec:pm-verification}) and a map of the code (\cref{sec:pm-code}). \Cref{ch:fem3d}
+then uses these modes to close the 3D model.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.0, wave/.style={very thick, -{Stealth[length=2.2mm]}}]
+    % side view: device, guide stub, port face, imagined continuation
+    \fill[sgray!15, draw=black] (0,0) rectangle (3.4,2.4);
+    \node[font=\small, align=center] at (1.7,1.2) {device\\[-1pt]{\scriptsize 3D finite elements}};
+    \fill[sgray!15] (3.4,0.5) rectangle (5.2,1.9);
+    \draw (3.4,0.5) -- (5.2,0.5) (3.4,1.9) -- (5.2,1.9);
+    \draw[sblue!70!black, line width=2.2pt] (5.2,0.35) -- (5.2,2.05);
+    \node[font=\scriptsize, sblue!70!black, anchor=north] at (5.2,0.3) {port face};
+    \draw[sgray, densely dashed] (5.2,0.5) -- (10.8,0.5) (5.2,1.9) -- (10.8,1.9);
+    \node[font=\scriptsize, sgray, anchor=south] at (8.2,1.95) {imagined semi-infinite guide, same cross-section};
+    \draw[wave, sred] (10.4,1.45) -- (5.6,1.45);
+    \node[font=\scriptsize, sred, anchor=south] at (8.0,1.48) {incident $a\,\ee^{+\jj\beta z'}$};
+    \draw[wave, sblue] (5.6,0.95) -- (10.4,0.95);
+    \node[font=\scriptsize, sblue, anchor=north] at (8.0,0.92) {reflected $b\,\ee^{-\jj\beta z'}$};
+    \draw[->] (9.6,0.15) -- (10.6,0.15) node[right, font=\scriptsize] {$z'$};
+  \end{tikzpicture}
+  \caption{The waveport picture. A device modelled with 3D finite elements opens onto a uniform guide. The model is
+    cut at the port face (blue), and we imagine the guide continuing to infinity with the same cross-section. In
+    that guide the field is a sum of modes; the port condition says that the field on the face consists of a known
+    incident mode of amplitude $a$ and outgoing modes of unknown amplitude $b$ ($z'$ is the coordinate along the
+    imagined guide, pointing away from the device). The modes are computed once, on the face, by the methods of this
+    chapter.}
+  \label{fig:pm-port}
+\end{figure}
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  z,\ \zh & axis of the guide (normal to the port face) and its unit vector; the cross-section is the $(x,y)$ plane\\
+  \Ev_t,\ E_z & transverse and longitudinal parts of $\Ev$, $\Ev = \Ev_t + E_z\zh$; the same for $\Hv$\\
+  \gradt,\ \curl_t & transverse gradient $(\partial_x,\partial_y)$; scalar transverse curl
+    $\curl_t\Ev_t = \partial_xE_y - \partial_yE_x$\\
+  k_0,\ \eta_0 & wavenumber $\omega/c_0$ and wave impedance $\sqrt{\mu_0/\varepsilon_0}\approx\SI{376.73}{\ohm}$ of
+    vacuum\\
+  \epsr,\ \mu_{\mathrm r} & relative permittivity (complex if lossy, $\epsr = \varepsilon'(1-\jj\tand)$) and permeability\\
+  \beta,\ \alpha,\ \gamma & propagation constant: mode $\propto\ee^{-\jj\beta z}$; $\gamma = \jj\beta = \alpha + \jj\beta_r$\\
+  k_c,\ f_c & cut-off wavenumber and frequency of a waveguide mode\\
+  a,\ b & broad and narrow inner dimensions of a rectangular guide; or inner and outer radii of a coax\\
+  Z_{\mathrm{TE}} & wave impedance of a TE mode, $\eta_0k_0/\beta$\\
+  \vec e,\ \vec h & transverse fields of one mode (the pattern without $\ee^{-\jj\beta z}$)\\
+  P,\ N & complex power $\tfrac12\int(\vec e\times\vec h^*)\cdot\zh\,\dd A$; unconjugated norm
+    $\int(\vec e\times\vec h)\cdot\zh\,\dd A$\\
+  V,\ I & voltage along an integration line; current from Ampère's law around a conductor\\
+  Z_{pv},\ Z_{pi},\ Z_{vi} & power--voltage, power--current and voltage--current impedances\\
+  \vec N_{ij},\ \lambda_i & Whitney edge function of the edge from node $i$ to node $j$; P1 hat (barycentric) function\\
+  \phi & scaled longitudinal field, $E_z = -\jj\beta\phi$ (the Lee--Sun--Cendes variable)\\
+  \Mat A,\ \Mat B,\ \sigma & matrices of the generalised eigenproblem $\Mat A\vec x = \beta^2\Mat B\vec x$, and the shift\\
+\end{notation}
+
+%======================================================================================================================
+\section{What a port must do}
+\label{sec:pm-port}
+
+\subsection{The semi-infinite guide}
+
+Consider a device connected to the outside world by a straight guide, as in \cref{fig:pm-port}. Far enough from the
+device, the guide is uniform: its cross-section, conductors and dielectrics do not change along its axis. Let us
+put the axis along $z$ and look for fields in that uniform part.
+
+In a uniform guide, Maxwell's equations have special solutions whose dependence on $z$ is a pure exponential:
+\[
+  \Ev(x,y,z) = \bigl(\vec e(x,y) + e_z(x,y)\,\zh\bigr)\,\ee^{-\jj\beta z}, \qquad
+  \Hv(x,y,z) = \bigl(\vec h(x,y) + h_z(x,y)\,\zh\bigr)\,\ee^{-\jj\beta z} .
+\]
+Such a solution is a \emph{mode}. Its transverse pattern $(\vec e, \vec h)$ is the same at every $z$; only the phase
+(and, with loss, the amplitude) changes along the guide. When $\beta$ is real and positive, the mode travels towards
+$+z$ with phase velocity $\omega/\beta$. When $\beta$ is imaginary, $\beta = -\jj\alpha$, the factor
+$\ee^{-\jj\beta z} = \ee^{-\alpha z}$ is a pure decay: the mode is \emph{evanescent} and carries no power along
+the guide. A uniform guide has infinitely many modes. At a given frequency only a few of them travel; all the others
+are evanescent.
+
+The modes are complete: any field in the uniform guide that satisfies Maxwell's equations and the boundary
+conditions can be written as a sum of modes travelling or decaying in both directions. This is the fact on which
+waveports rest. Suppose that the port face is placed far enough from the device that every evanescent mode excited
+by the device has decayed before reaching it. Then on the face the field is a sum of travelling modes only, and with
+one travelling mode it is
+\begin{equation}
+  \Ev_t = (a + b)\,\vec e, \qquad \Hv_t = (a - b)\,\vec h \qquad\text{on the port face},
+  \label{eq:pm-portfield}
+\end{equation}
+where $a$ is the amplitude of the wave arriving at the device and $b$ the amplitude of the wave leaving it. (The
+transverse magnetic field of the wave travelling the other way changes sign; we will see why in
+\cref{sec:pm-orth}.) The amplitude $a$ is prescribed, $b$ is unknown, and the ratio $b/a$ is a reflection
+coefficient: one entry of the scattering matrix.
+
+\subsection{Why the port needs a two-dimensional eigenproblem}
+
+To use \cref{eq:pm-portfield}, the 3D solver must know the pattern $(\vec e,\vec h)$ and the constant $\beta$. These
+are properties of the cross-section alone, independent of the device. Inserting the mode form into Maxwell's
+equations, every derivative in $z$ becomes a multiplication by $-\jj\beta$, and what remains is a set of equations
+in $x$ and $y$ only, posed on the port face. They have non-zero solutions only for special values of $\beta$: an
+\emph{eigenvalue problem}, with the mode pattern as eigenvector and (as we will see) $\beta^2$ as eigenvalue. For a
+rectangular waveguide or a coax we can solve it by hand. For a microstrip, a stripline or a coax with a dielectric
+bead, we cannot, and we solve it with finite elements on the triangles of the port face. The same triangles are faces
+of the 3D mesh, so the computed mode can be handed directly to the 3D solver.
+
+How far must the port be from the device? The slowest evanescent mode decays as $\ee^{-\alpha z}$; the port must be
+several decay lengths $1/\alpha$ away. We will compute this distance for the WR42 guide in \cref{ex:pm-evanescent}:
+about \SI{11}{mm} at \SI{20}{GHz} for a reduction by a factor of $100$.
+
+\begin{insummary}
+A port is the face of an imagined semi-infinite uniform guide. On it the field is a sum of modes, patterns that
+travel as $\ee^{-\jj\beta z}$ unchanged; with one travelling mode, $\Ev_t = (a+b)\vec e$ and $\Hv_t = (a-b)\vec h$.
+The modes are the solutions of a 2D eigenproblem on the port face, which this chapter derives and solves.
+\end{insummary}
+
+%======================================================================================================================
+\section{Modes of the rectangular waveguide, by hand}
+\label{sec:pm-rect}
+
+\subsection{The guide and the guess}
+
+A rectangular waveguide is a hollow metal tube of inner width $a$ and height $b < a$, filled with air
+(\cref{fig:pm-wr42}). We take the walls as perfect conductors: on them the tangential electric field vanishes. The
+standard guide for the band \SIrange{18}{26.5}{GHz} is WR42, with $a = \SI{10.668}{mm}$ ($0.420$ inch) and
+$b = \SI{4.318}{mm}$ ($0.170$ inch); it is the guide of the combiner of Chapter~8 and of check 5.
+
+We look for the simplest possible mode: an electric field that points vertically, depends only on $x$, and
+travels along $z$,
+\[
+  \Ev = E_y(x)\,\ee^{-\jj\beta z}\,\vec{\hat y} .
+\]
+In the air inside the guide, the electric field satisfies the vector Helmholtz equation $\nabla^2\Ev + k_0^2\Ev =
+0$, with $k_0 = \omega/c_0$, together with Gauss's law $\divg\Ev = 0$. Gauss's law holds automatically, because
+$\divg\Ev = \partial_y E_y = 0$ for a field that does not depend on $y$. The Helmholtz equation, with $\partial_y = 0$
+and $\partial_z = -\jj\beta$, becomes an ordinary differential equation,
+\[
+  \frac{\dd^2E_y}{\dd x^2} - \beta^2E_y + k_0^2E_y = 0 .
+\]
+
+\subsection{Boundary conditions and the cut-off}
+
+On the side walls $x = 0$ and $x = a$, the field $E_y$ is tangential, so it must vanish: $E_y(0) = E_y(a) = 0$. On the
+top and bottom walls $y = 0$ and $y = b$, the field $E_y$ is normal, and a perfect conductor allows a normal electric
+field (it ends on surface charges), so there is no condition. The differential equation with these two conditions is
+the equation of a vibrating string: its solutions are $E_y = E_0\sin(m\pi x/a)$ with $m = 1, 2, \dots$, and only if
+\begin{equation}
+  \beta^2 = k_0^2 - \left(\frac{m\pi}{a}\right)^2 .
+  \label{eq:pm-te-beta}
+\end{equation}
+The number $k_c = m\pi/a$ is the \emph{cut-off wavenumber}. For $m = 1$ the mode is called TE$_{10}$, and its
+field is
+\begin{equation}
+  E_y = E_0\sin\frac{\pi x}{a}\,\ee^{-\jj\beta z}, \qquad \beta = \sqrt{k_0^2 - (\pi/a)^2} .
+  \label{eq:pm-te10}
+\end{equation}
+
+\Cref{eq:pm-te-beta} contains the essential physics of every hollow guide. When $k_0 > k_c$, that is above the
+\emph{cut-off frequency} $f_c = c_0k_c/(2\pi) = c_0/(2a)$, $\beta$ is real and the mode travels. When $k_0 < k_c$,
+$\beta^2$ is negative, $\beta = -\jj\alpha$ with $\alpha = \sqrt{k_c^2 - k_0^2}$, and the mode is evanescent. A
+hollow guide transmits nothing below the cut-off of its lowest mode: unlike a coax or a microstrip, it does not
+work down to DC. Physically, the field must fit half a sine between the side walls, and that is only possible when
+the wavelength is short enough.
+
+\subsection{The magnetic field and the wave impedance}
+
+The magnetic field follows from Faraday's law, $\Hv = (\jj/\omega\mu_0)\curl\Ev$. For $\Ev = E_y\vec{\hat y}$ with
+$E_y$ depending on $x$ and $z$,
+\[
+  \curl(E_y\vec{\hat y}) = -\frac{\partial E_y}{\partial z}\,\vec{\hat x} + \frac{\partial E_y}{\partial x}\,\zh
+  = \jj\beta E_y\,\vec{\hat x} + \frac{\partial E_y}{\partial x}\,\zh ,
+\]
+so
+\begin{equation}
+  H_x = -\frac{\beta}{\omega\mu_0}\,E_y, \qquad H_z = \frac{\jj}{\omega\mu_0}\,\frac{\pi}{a}\,E_0\cos\frac{\pi x}{a}\,\ee^{-\jj\beta z} .
+  \label{eq:pm-te10H}
+\end{equation}
+The magnetic field has a longitudinal component $H_z$ but the electric field has none: the mode is
+\emph{transverse electric}, hence the name TE. The ratio of the transverse fields,
+\begin{equation}
+  Z_{\mathrm{TE}} = -\frac{E_y}{H_x} = \frac{\omega\mu_0}{\beta} = \eta_0\,\frac{k_0}{\beta},
+  \label{eq:pm-zte}
+\end{equation}
+is the \emph{wave impedance} of the mode. It does not depend on $x$, and it is larger than $\eta_0$, tending to
+infinity at cut-off. The minus sign is the orientation: $(E_y, H_x)$ with $E_y > 0$ and $H_x < 0$ gives a Poynting
+vector $\tfrac12\Ev\times\Hv^* = -\tfrac12E_yH_x^*\,\zh$ pointing along $+z$.
+
+\subsection{Other modes}
+
+Fields with $E_y$ depending on both $x$ and $y$, or with a component $E_x$, give the general family of modes. The
+standard route (separation of variables for $H_z$ or $E_z$, \cite[sec.~3.3]{Pozar2012}) gives the TE$_{mn}$ and
+TM$_{mn}$ modes with
+\begin{equation}
+  k_c = \pi\sqrt{\left(\frac{m}{a}\right)^2 + \left(\frac{n}{b}\right)^2},\qquad \beta^2 = k_0^2 - k_c^2 ,
+  \label{eq:pm-kc}
+\end{equation}
+where TE needs $m+n\ge1$ and TM needs $m, n\ge1$. The two next modes of WR42 after TE$_{10}$ are TE$_{20}$ (two
+half sines across the width) and TE$_{01}$ (one half sine across the height, with a horizontal $E_x$). Check 5
+compares the computed $k_c$ of all three with \cref{eq:pm-kc}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=0.62]
+    % WR42 inner 10.668 x 4.318 mm, 1 unit = 1 mm
+    \fill[conductor] (-0.4,-0.4) rectangle (11.068,4.718);
+    \fill[white] (0,0) rectangle (10.668,4.318);
+    \foreach \i in {1,...,13} {
+      \pgfmathsetmacro{\x}{10.668*\i/14}
+      \pgfmathsetmacro{\s}{sin(180*\i/14)}
+      \draw[sblue, line width=0.4pt+1.2pt*\s, -{Stealth[length=1.2mm+1.5mm*\s]}] (\x,{2.159-1.9*\s}) -- (\x,{2.159+1.9*\s});
+    }
+    \draw[sred, very thick, -{Stealth[length=2.2mm]}] (5.334,0.05) -- (5.334,4.268);
+    \draw[sred, thin] (5.334,3.4) -- (12.6,3.4) node[right, font=\scriptsize] {integration line};
+    \draw[sgreen!70!black, line width=1.4pt] (0,0) -- (10.668,0);
+    \node[sgreen!60!black, font=\scriptsize, anchor=north] at (5.334,-0.5) {current on the bottom broad wall};
+    \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (0,5.2) -- node[above, font=\scriptsize] {$a = \SI{10.668}{mm}$} (10.668,5.2);
+    \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (11.6,0) -- node[right, font=\scriptsize] {$b = \SI{4.318}{mm}$} (11.6,1.8);
+    \draw[{Stealth[length=1.3mm]}-] (11.6,4.318) -- (11.6,2.0);
+    \draw[->] (-2.6,0) -- (-1.6,0) node[right, font=\scriptsize] {$x$};
+    \draw[->] (-2.6,0) -- (-2.6,1) node[above, font=\scriptsize] {$y$};
+    \node[font=\scriptsize, anchor=north east] at (-2.6,0) {$z\odot$};
+  \end{tikzpicture}
+  \caption{Cross-section of the WR42 waveguide with the TE$_{10}$ electric field (blue): vertical, with strength
+    $\propto\sin(\pi x/a)$ (arrow thickness), zero on the side walls and largest in the middle. Red: the integration
+    line from the middle of the bottom wall to the middle of the top wall, used to define a voltage and to fix the
+    sign of the mode (\cref{sec:pm-norm}). Green: the bottom broad wall, which carries the longitudinal current used
+    in the impedance $Z_{pi}$ (\cref{sec:pm-imp}). The mode travels out of the page.}
+  \label{fig:pm-wr42}
+\end{figure}
+
+\begin{example}[WR42 at \SI{20}{GHz}]\label{ex:pm-wr42}
+  All numbers are from \code{book/scripts/ch06\_numbers.py}. At \SI{20}{GHz}, $k_0 = 2\pi f/c_0 = \SI{419.17}{rad/m}$
+  and the free-space wavelength is $\lambda_0 = \SI{14.99}{mm}$.
+  \begin{itemize}
+    \item Cut-offs: TE$_{10}$ has $k_c = \pi/a = \SI{294.49}{rad/m}$, $f_c = c_0/(2a) = \SI{14.05}{GHz}$; TE$_{20}$
+      has $f_c = \SI{28.10}{GHz}$; TE$_{01}$ has $f_c = c_0/(2b) = \SI{34.71}{GHz}$. Between \SI{14.05}{} and
+      \SI{28.10}{GHz} only TE$_{10}$ travels: the guide is single-mode over its whole band.
+    \item Propagation: $\beta = \sqrt{419.17^2 - 294.49^2} = \SI{298.29}{rad/m}$. The guide wavelength
+      $2\pi/\beta = \SI{21.06}{mm}$ is longer than $\lambda_0$: the phase velocity is $1.41\,c_0$, and the
+      group velocity, at which energy travels, is $c_0\beta/k_0 = 0.71\,c_0$.
+    \item Wave impedance: $Z_{\mathrm{TE}} = 376.73\times419.17/298.29 = \SI{529.39}{\ohm}$.
+  \end{itemize}
+\end{example}
+
+\subsection{Evanescent modes}
+
+At \SI{20}{GHz}, every mode except TE$_{10}$ is below cut-off. Near the device, where the guide meets a junction or
+a discontinuity, these modes are excited: the field there is not a pure TE$_{10}$ pattern. Moving away from the
+device, each of them decays as $\ee^{-\alpha z}$ with $\alpha = \sqrt{k_c^2 - k_0^2}$, and the field becomes pure
+TE$_{10}$. \Cref{fig:pm-disp} shows $\beta$ above cut-off and $-\alpha$ below it for the first three modes: a mode
+crosses from evanescent to travelling at its cut-off frequency, where $\beta = \alpha = 0$.
+
+An evanescent mode carries no average power along the guide. For TE$_{20}$ below cut-off, \cref{eq:pm-zte} with
+$\beta = -\jj\alpha$ gives an imaginary wave impedance $Z_{\mathrm{TE}} = \jj\omega\mu_0/\alpha$: $E_y$ and $H_x$ are
+in quadrature, and the Poynting vector $\tfrac12\Ev\times\Hv^*$ is purely imaginary. The mode stores energy (like a
+reactance) but does not transport it. We will need this fact to normalise evanescent modes in \cref{sec:pm-norm}.
+
+\begin{example}[How far must a WR42 port be from a junction?]\label{ex:pm-evanescent}
+  At \SI{20}{GHz} the slowest-decaying evanescent mode is the one with the lowest cut-off above \SI{20}{GHz},
+  TE$_{20}$, with $k_c = 2\pi/a = \SI{588.98}{rad/m}$. Its decay constant is $\alpha = \sqrt{588.98^2 - 419.17^2} =
+  \SI{413.8}{Np/m}$: its amplitude falls by a factor $\ee$ every $1/\alpha = \SI{2.42}{mm}$, and by a factor $100$
+  in $\ln(100)/\alpha = \SI{11.1}{mm}$. TE$_{01}$ decays faster ($\alpha = \SI{594.7}{Np/m}$). A single-mode port
+  placed \SI{11}{mm} from a junction therefore misses about $1\%$ of the higher-mode field; the combiner of Chapter~8
+  has straight arms of about \SI{12}{mm}.
+\end{example}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.8\linewidth, height=0.5\linewidth, xlabel={frequency $f$ [\si{GHz}]},
+        ylabel={$\beta$ (above 0) and $-\alpha$ (below 0) [\si{rad/m}]}, xmin=0, xmax=40, ymin=-800, ymax=850,
+        legend pos=north west, legend cell align=left, legend columns=2]
+      \addplot[sgray, thin, dashed] table[x=f, y=k0] {../figures/data/ch06_disp_exact.dat};
+      \addlegendentry{$k_0$ (light line)}
+      \addplot[sblue, thick] table[x=f, y=te10] {../figures/data/ch06_disp_exact.dat};
+      \addlegendentry{TE$_{10}$}
+      \addplot[sred, thick] table[x=f, y=te20] {../figures/data/ch06_disp_exact.dat};
+      \addlegendentry{TE$_{20}$}
+      \addplot[sgreen, thick] table[x=f, y=te01] {../figures/data/ch06_disp_exact.dat};
+      \addlegendentry{TE$_{01}$}
+      \addplot[only marks, mark=*, mark size=1.5pt, sblue] table[x=f, y=te10] {../figures/data/ch06_disp_fem.dat};
+      \addlegendentry{finite elements}
+      \addplot[only marks, mark=*, mark size=1.5pt, sred, forget plot] table[x=f, y=te20] {../figures/data/ch06_disp_fem.dat};
+      \addplot[only marks, mark=*, mark size=1.5pt, sgreen, forget plot] table[x=f, y=te01] {../figures/data/ch06_disp_fem.dat};
+      \addplot[black, thin, forget plot] coordinates {(0,0) (40,0)};
+      \addplot[sorange, very thick, forget plot] coordinates {(18,0) (26.5,0)};
+      \node[font=\scriptsize, sorange!80!black, anchor=north] at (axis cs:22.25,-10) {WR42 band};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Dispersion of the first three modes of WR42. Above its cut-off frequency a mode travels with $\beta =
+    \sqrt{k_0^2 - k_c^2}$ (always below the light line $k_0$, approaching it at high frequency); below cut-off it
+    decays with $\alpha = \sqrt{k_c^2 - k_0^2}$, plotted as $-\alpha$. Lines: \cref{eq:pm-kc}; dots: the finite
+    element mode solver of this chapter (mesh $n = 40$, \num{1976} edges). In the band \SIrange{18}{26.5}{GHz} only
+    TE$_{10}$ travels. Data: \code{book/scripts/ch06\_dispersion.py}.}
+  \label{fig:pm-disp}
+\end{figure}
+
+\begin{insummary}
+The TE$_{10}$ mode of a rectangular guide has $E_y = E_0\sin(\pi x/a)$, $\beta = \sqrt{k_0^2 - (\pi/a)^2}$ and wave
+impedance $Z_{\mathrm{TE}} = \eta_0k_0/\beta$. Below cut-off a mode decays as $\ee^{-\alpha z}$ and carries no power.
+For WR42 at \SI{20}{GHz}: $\beta = \SI{298.3}{rad/m}$, $Z_{\mathrm{TE}} = \SI{529.4}{\ohm}$, single-mode from
+\SIrange{14.05}{28.10}{GHz}, and the first evanescent mode falls by $100$ in \SI{11}{mm}.
+\end{insummary}
+
+%======================================================================================================================
+\section{The TEM mode of the coax, by hand}
+\label{sec:pm-coax}
+
+The coax of \cref{ex:qs-coax} (inner radius $a = \SI{0.5}{mm}$, shield radius $b = \SI{1.75}{mm}$, PTFE with
+$\epsr = 2.1$) is the second guide we can solve exactly. \Cref{ch:static} showed that a guide filled with one
+homogeneous dielectric carries a \emph{transverse electromagnetic} (TEM) wave at every frequency: no longitudinal
+field, $E_z = H_z = 0$, and a transverse field equal to the static one. Let us recall the result as a mode.
+
+The electric field is the gradient of the static potential, radial, with $E_r = V/(r\ln(b/a))$ for a voltage $V$
+between inner conductor and shield. The magnetic field circles the axis, $H_\varphi = I/(2\pi r)$. The mode travels
+at the speed of light in the dielectric,
+\begin{equation}
+  \beta = k_0\sqrt{\epsr},
+  \label{eq:pm-tembeta}
+\end{equation}
+with no cut-off: TEM modes exist down to DC. The ratio $E_r/H_\varphi$ is the wave impedance of the dielectric,
+$\eta = \eta_0/\sqrt{\epsr}$, and the ratio $V/I$ is the characteristic impedance,
+\begin{equation}
+  Z_0 = \frac{V}{I} = \frac{\eta_0}{2\pi\sqrt{\epsr}}\ln\frac{b}{a} .
+  \label{eq:pm-z0coax}
+\end{equation}
+Two features distinguish the TEM mode from TE$_{10}$, and they will matter for the impedance definitions. First,
+because the transverse electric field is a gradient, the voltage $\int\Ev\cdot\dd\vec l$ between the two conductors
+does not depend on the path: $V$ is well defined. Second, $V$, $I$ and the transported power are related as on a
+transmission line, $P = \tfrac12VI^*$.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.3]
+    \fill[conductor] (0,0) circle (1.4);
+    \fill[dielectric] (0,0) circle (1.32);
+    \foreach \t in {15,45,...,345} \draw[sblue, -{Stealth[length=1.5mm]}] (\t:0.40) -- (\t:1.29);
+    \draw[sgray, thick, -{Stealth[length=1.4mm]}] (0,0) ++(100:0.85) arc (100:440:0.85);
+    \fill[conductor] (0,0) circle (0.377);
+    \draw[sred, very thick, -{Stealth[length=2mm]}] (0.38,0) -- (1.31,0);
+    \draw[sred, thin] (1.0,0) -- (2.0,-0.6) node[right, font=\scriptsize] {integration line};
+    \draw[sgray, thin] (150:0.85) -- (2.0,0.9) node[right, font=\scriptsize] {$\Hv$ (circles)};
+    \draw[sblue, thin] (45:1.0) -- (2.0,0.4) node[right, font=\scriptsize] {$\Ev$ (radial)};
+    \node[font=\scriptsize] at (0,-1.65) {$a = \SI{0.5}{mm}$, $b = \SI{1.75}{mm}$, $\epsr = 2.1$};
+  \end{tikzpicture}
+  \caption{The TEM mode of the PTFE coax: radial electric field (blue) falling as $1/r$, azimuthal magnetic field
+    (gray). The integration line (red) runs radially from the inner conductor to the shield; any other path between
+    the conductors gives the same voltage, because the transverse field of a TEM mode is a gradient.}
+  \label{fig:pm-coax}
+\end{figure}
+
+\begin{example}[The PTFE coax at \SI{10}{GHz}, normalised to one watt]\label{ex:pm-coax}
+  \Cref{eq:pm-z0coax} gives
+  \[
+    Z_0 = \frac{376.73}{2\pi\sqrt{2.1}}\,\ln3.5 = \frac{59.96\times1.2528}{1.4491} = \SI{51.833}{\ohm} .
+  \]
+  The familiar rounding
+  $60/\sqrt{\epsr}\,\ln(b/a)$ gives \SI{51.869}{\ohm}, too large by $7\times10^{-4}$, which is not negligible when the
+  computed value is accurate to $10^{-6}$: check 5 uses the exact constant. At \SI{10}{GHz},
+  $\beta = k_0\sqrt{2.1} = \SI{303.72}{rad/m}$. A mode carrying $P = \SI{1}{W}$ has $\tfrac12V^2/Z_0 = 1$, so $V =
+  \sqrt{2Z_0} = \SI{10.18}{V}$ (peak), $I = V/Z_0 = \SI{0.196}{A}$, and a field of \SI{16.3}{kV/m} on the inner
+  conductor. The first higher mode (TE$_{11}$) has its cut-off near \SI{29}{GHz}.
+\end{example}
+
+\begin{insummary}
+The coax carries a TEM mode with $\beta = k_0\sqrt{\epsr}$, no cut-off, the static fields of \cref{ch:static}, a
+path-independent voltage, and $Z_0 = \eta_0\ln(b/a)/(2\pi\sqrt{\epsr}) = \SI{51.83}{\ohm}$ for the PTFE coax. One
+watt corresponds to \SI{10.18}{V} peak.
+\end{insummary}
+
+%======================================================================================================================
+\section{The full-vector mode problem}
+\label{sec:pm-vector}
+
+\subsection{From Maxwell to a problem on the cross-section}
+
+For a microstrip, a coax with a bead, or a waveguide partly filled with dielectric, there is no hand solution. We
+now derive the general problem that the code solves. The guide is uniform along $z$; its cross-section $\Omega$ is
+bounded by perfect conductors and contains materials with relative permittivity $\epsr(x,y)$ and permeability
+$\mu_{\mathrm r}(x,y)$, constant along $z$ and possibly complex.
+
+We start from the two curl equations with time dependence $\ee^{\jj\omega t}$,
+\[
+  \curl\Ev = -\jj\omega\mu_0\mu_{\mathrm r}\Hv, \qquad \curl\Hv = \jj\omega\varepsilon_0\epsr\Ev .
+\]
+Dividing the first by $\mu_{\mathrm r}$, taking the curl, and replacing $\curl\Hv$ by the second gives one equation
+for $\Ev$ alone:
+\begin{equation}
+  \curl\bigl(\mu_{\mathrm r}^{-1}\curl\Ev\bigr) - k_0^2\,\epsr\Ev = 0, \qquad k_0^2 = \omega^2\mu_0\varepsilon_0 .
+  \label{eq:pm-curlcurl}
+\end{equation}
+(We used $\omega\mu_0\cdot\omega\varepsilon_0 = k_0^2$.) On a perfect conductor the tangential electric field
+vanishes, $\nv\times\Ev = 0$. This is the same equation that the 3D solver of \cref{ch:fem3d} discretises; here we
+specialise it to a mode.
+
+\subsection{Splitting the curl, term by term}
+
+We insert the mode form $\Ev = (\Ev_t + E_z\zh)\,\ee^{-\jj\beta z}$, where $\Ev_t$ lies in the cross-section and
+$\Ev_t$, $E_z$ depend on $x$ and $y$ only. As in \cref{ch:static}, the operator $\nabla$ splits into a transverse
+part and a $z$ part, and on our fields $\partial_z$ is a multiplication by $-\jj\beta$:
+\[
+  \nabla = \gradt + \zh\,\partial_z \;\longrightarrow\; \gradt - \jj\beta\,\zh .
+\]
+The curl of $\Ev$ (dropping the common factor $\ee^{-\jj\beta z}$) has four terms:
+\[
+  \curl\Ev = \gradt\times\Ev_t + \gradt\times(E_z\zh) - \jj\beta\,\zh\times\Ev_t - \jj\beta\,\zh\times(E_z\zh) .
+\]
+We look at them one at a time.
+\begin{itemize}
+  \item $\gradt\times\Ev_t$: the curl of a field lying in the plane and depending on $x,y$ points along $z$. We write
+    it $\zh\,\curl_t\Ev_t$ with the scalar transverse curl $\curl_t\Ev_t = \partial_xE_y - \partial_yE_x$.
+  \item $\gradt\times(E_z\zh)$: by the product rule with the constant vector $\zh$, this is $\gradt E_z\times\zh =
+    -\zh\times\gradt E_z$. It lies in the plane.
+  \item $-\jj\beta\,\zh\times\Ev_t$: also in the plane.
+  \item $-\jj\beta\,\zh\times(E_z\zh) = 0$, because $\zh\times\zh = 0$.
+\end{itemize}
+Collecting the two in-plane terms,
+\begin{equation}
+  \curl\Ev = \zh\,\curl_t\Ev_t \;-\; \zh\times\bigl(\gradt E_z + \jj\beta\,\Ev_t\bigr) .
+  \label{eq:pm-curlsplit}
+\end{equation}
+The first term is longitudinal and the second transverse. In words: the longitudinal part of $\curl\Ev$ (which is
+$-\jj\omega\mu\,H_z$) comes from the swirl of $\Ev_t$ in the plane; the transverse part (which is $-\jj\omega\mu\Hv_t$)
+comes from how $E_z$ varies across the section and how $\Ev_t$ varies along $z$.
+
+\subsection{The weak form}
+
+As in \cref{ch:fem-static}, the finite element method does not use the equation pointwise but its \emph{weak form}:
+multiply by a test field, integrate, and move one derivative onto the test field. Let $\vec F = \vec F_t + F_z\zh$ be
+a test field defined on the cross-section, with $\nv\times\vec F = 0$ on the conductors. We use it with the opposite
+$z$-dependence, $\vec F\,\ee^{+\jj\beta z}$, so that the exponentials cancel in every product. Its curl is
+\cref{eq:pm-curlsplit} with $\beta$ replaced by $-\beta$:
+\[
+  \curl\bigl(\vec F\ee^{\jj\beta z}\bigr) = \Bigl[\zh\,\curl_t\vec F_t - \zh\times\bigl(\gradt F_z - \jj\beta\,\vec F_t\bigr)\Bigr]
+  \ee^{\jj\beta z} .
+\]
+We take no complex conjugate of the test field. This is a deliberate choice that we will use repeatedly: it keeps
+the matrices \emph{complex symmetric} when the materials are lossy, exactly as for the lossy capacitance of
+\cref{ch:fem-static}.
+
+The integration by parts needs a version of Green's formula for the curl on the cross-section. For two fields $\vec
+U$, $\vec F$ on $\Omega$, the identity $\divg_t(\vec U\times\vec F) = \vec F\cdot(\gradt\times\vec U) - \vec
+U\cdot(\gradt\times\vec F)$ and the divergence theorem in the plane give
+\[
+  \int_\Omega(\gradt\times\vec U)\cdot\vec F\,\dd A = \int_\Omega\vec U\cdot(\gradt\times\vec F)\,\dd A +
+  \oint_{\partial\Omega}(\vec\nu\times\vec U)\cdot\vec F\,\dd l ,
+\]
+with $\vec\nu$ the outward normal in the plane. The $\beta$ terms move across without a boundary term, because
+$(\zh\times\vec U)\cdot\vec F = -\vec U\cdot(\zh\times\vec F)$, and the sign change is absorbed by the change of
+$-\jj\beta$ into $+\jj\beta$. So the full curl with $-\jj\beta$ moves onto the test field as the curl with $+\jj\beta$.
+
+Now multiply \cref{eq:pm-curlcurl} by $\vec F\ee^{\jj\beta z}$ and integrate over the cross-section. With
+$\vec U = \mu_{\mathrm r}^{-1}\curl\Ev$,
+\[
+  \int_\Omega\Bigl[\mu_{\mathrm r}^{-1}\,\curl\Ev\cdot\curl\bigl(\vec F\ee^{\jj\beta z}\bigr) - k_0^2\epsr\,\Ev\cdot\vec F\Bigr]\dd A
+  + \oint_{\partial\Omega}(\vec\nu\times\vec U)\cdot\vec F\,\dd l = 0 .
+\]
+The boundary term vanishes on two kinds of walls. On a perfect electric conductor (PEC), the test field has no
+tangential part, $\vec\nu\times\vec F = 0$, so $(\vec\nu\times\vec U)\cdot\vec F = -\vec U\cdot(\vec\nu\times\vec
+F) = 0$. On a perfect magnetic conductor (PMC), a symmetry wall that we will need in \cref{sec:pm-sym}, the
+tangential magnetic field vanishes; since $\vec U = -\jj\omega\mu_0\Hv$, $\vec\nu\times\vec U = 0$. The PMC
+condition is \emph{natural}, like the zero-flux wall of \cref{ch:fem-static}: nothing has to be imposed on the
+unknowns.
+
+It remains to multiply out the two curls. Each is a longitudinal part plus a transverse part, and the two parts are
+perpendicular, so the dot product is the product of the longitudinal parts plus the dot product of the transverse
+parts. For the transverse parts we use $(\zh\times\vec p)\cdot(\zh\times\vec q) = \vec p\cdot\vec q$ for transverse
+vectors $\vec p$, $\vec q$. The weak form of the mode problem is
+\begin{multline}
+  \int_\Omega\Bigl\{\mu_{\mathrm r}^{-1}\Bigl[\curl_t\Ev_t\,\curl_t\vec F_t + (\gradt E_z + \jj\beta\Ev_t)\cdot(\gradt F_z -
+  \jj\beta\vec F_t)\Bigr]\\ - k_0^2\epsr\bigl(\Ev_t\cdot\vec F_t + E_zF_z\bigr)\Bigr\}\dd A = 0
+  \label{eq:pm-weak-quadratic}
+\end{multline}
+for all test fields $(\vec F_t, F_z)$ vanishing tangentially on the PEC walls.
+
+\subsection{The Lee--Sun--Cendes substitution}
+
+\Cref{eq:pm-weak-quadratic} is an eigenproblem for $\beta$, but an awkward one: expanding the product gives terms in
+$\beta^0$, $\beta^1$ and $\beta^2$, a \emph{quadratic} eigenvalue problem. \textcite{LeeSunCendes1991} found a change
+of variables that removes the linear terms. Write the longitudinal fields as
+\begin{equation}
+  E_z = -\jj\beta\,\phi, \qquad F_z = +\jj\beta\,\psi ,
+  \label{eq:pm-lsc}
+\end{equation}
+with new scalar unknowns $\phi$ and $\psi$. (For $\beta\ne0$ this is only a rescaling of $E_z$ and of the test
+function; the test function may be scaled by any non-zero number.) Then each bracket acquires a common factor:
+\[
+  \gradt E_z + \jj\beta\Ev_t = \jj\beta\bigl(\Ev_t - \gradt\phi\bigr), \qquad
+  \gradt F_z - \jj\beta\vec F_t = -\jj\beta\bigl(\vec F_t - \gradt\psi\bigr),
+\]
+and their product is $(\jj\beta)(-\jj\beta)\,(\Ev_t - \gradt\phi)\cdot(\vec F_t - \gradt\psi) = \beta^2\,(\Ev_t -
+\gradt\phi)\cdot(\vec F_t - \gradt\psi)$. In the same way $E_zF_z = (-\jj\beta)(\jj\beta)\phi\psi = \beta^2\phi\psi$.
+Every term now contains either $\beta^0$ or $\beta^2$. Putting the $\beta^2$ terms on the right,
+\begin{equation}
+  \boxed{\;
+  \begin{aligned}
+  &\int_\Omega\Bigl[\mu_{\mathrm r}^{-1}\curl_t\Ev_t\,\curl_t\vec F_t - k_0^2\epsr\,\Ev_t\cdot\vec F_t\Bigr]\dd A\\
+  &\qquad = -\beta^2\int_\Omega\Bigl[\mu_{\mathrm r}^{-1}(\Ev_t - \gradt\phi)\cdot(\vec F_t - \gradt\psi) -
+    k_0^2\epsr\,\phi\psi\Bigr]\dd A .
+  \end{aligned}\;}
+  \label{eq:pm-lscweak}
+\end{equation}
+This is a \emph{linear} eigenvalue problem in $\beta^2$: find $\beta^2$ and $(\Ev_t,\phi)\ne0$ such that
+\cref{eq:pm-lscweak} holds for all $(\vec F_t,\psi)$. The quantity $\Ev_t - \gradt\phi$ has a physical meaning that we
+will use in \cref{sec:pm-fields}: it is, up to a factor, $\zh$ crossed with the transverse magnetic field.
+
+Two quick checks show that \cref{eq:pm-lscweak} contains the hand solutions. For the TE$_{10}$ mode $E_z = 0$, so
+$\phi = 0$; taking $\psi = 0$, \cref{eq:pm-lscweak} becomes the weak form of $\curl_t\curl_t\Ev_t - k_0^2\Ev_t =
+-\beta^2\Ev_t$, and with $\Ev_t = E_0\sin(\pi x/a)\vec{\hat y}$, $\curl_t\curl_t\Ev_t = (\pi/a)^2\Ev_t$: so $\beta^2 =
+k_0^2 - (\pi/a)^2$. For a TEM mode in a homogeneous dielectric, $\phi = 0$ again and $\curl_t\Ev_t = 0$ (the field is
+a gradient), so the left side is $-k_0^2\epsr\int\Ev_t\cdot\vec F_t$ and the right side $-\beta^2\int\Ev_t\cdot\vec
+F_t$: hence $\beta^2 = k_0^2\epsr$.
+
+\begin{insummary}
+With $\Ev = (\Ev_t + E_z\zh)\ee^{-\jj\beta z}$, the curl splits into $\zh\,\curl_t\Ev_t - \zh\times(\gradt E_z +
+\jj\beta\Ev_t)$. One integration by parts gives a weak form quadratic in $\beta$, with PEC walls imposed on the unknowns
+and PMC walls natural. The substitution $E_z = -\jj\beta\phi$ makes it linear in $\beta^2$, \cref{eq:pm-lscweak}.
+\end{insummary}
+
+%======================================================================================================================
+\section{Edge elements}
+\label{sec:pm-edge}
+
+\subsection{Which functions for which unknown?}
+
+To discretise \cref{eq:pm-lscweak} we must choose finite element functions for the two unknowns, the transverse field
+$\Ev_t$ (a vector) and the scaled longitudinal field $\phi$ (a scalar). For $\phi$ the choice is the one of
+\cref{ch:fem-static}: continuous, piecewise linear (P1) functions, the hat functions $\lambda_k$ of the nodes. For
+$\Ev_t$ the obvious choice, two P1 functions per node, one for $E_x$ and one for $E_y$ (\enquote{nodal} vector
+elements), was tried first in the 1970s and 1980s and gave a famous failure: the computed spectrum contained, among
+the physical modes, many \emph{spurious modes}, non-physical solutions with eigenvalues scattered through the range
+of interest. The cure, now universal, is to represent $\Ev_t$ with \emph{edge elements}, also called Nédélec or Whitney
+elements. This section explains what they are and why they work.
+
+There is a first, simple argument against nodal elements. A nodal vector field is continuous across every triangle
+edge, in both components. The true transverse field is not: at an interface between two dielectrics, the normal
+component of $\Ev$ jumps (it is $\Dv_n = \varepsilon E_n$ that is continuous). Only the \emph{tangential} component
+of $\Ev$ is continuous. A discrete space should have the same property: tangential continuity, nothing more.
+
+\subsection{Whitney functions on one triangle}
+
+Take a triangle with vertices $\vec p_0,\vec p_1,\vec p_2$ and barycentric coordinates (the P1 hat functions on that
+triangle) $\lambda_0,\lambda_1,\lambda_2$. Recall from \cref{ch:fem-static} that each $\lambda_i$ is linear, equals
+$1$ at $\vec p_i$ and $0$ on the opposite edge, that $\lambda_0 + \lambda_1 + \lambda_2 = 1$, and that the gradients
+$\gradt\lambda_i$ are constant on the triangle. To the edge from $\vec p_i$ to $\vec p_j$ we associate the vector
+function
+\begin{equation}
+  \vec N_{ij} = \lambda_i\,\gradt\lambda_j - \lambda_j\,\gradt\lambda_i .
+  \label{eq:pm-whitney}
+\end{equation}
+\Cref{fig:pm-whitney} draws the three functions of one triangle. Each one circulates around the triangle in the
+direction of its edge. They have three properties, which we check one at a time.
+
+\emph{1. Along its own edge, the tangential component of $\vec N_{ij}$ is constant and integrates to one.} On the
+edge from $\vec p_i$ to $\vec p_j$, the third coordinate $\lambda_k$ is zero and $\lambda_i + \lambda_j = 1$. Let
+$\vec t = \vec p_j - \vec p_i$ be the edge vector. Since $\lambda_j$ is linear with value $0$ at $\vec p_i$ and $1$ at
+$\vec p_j$, its derivative along the edge is $\gradt\lambda_j\cdot\vec t = 1$; in the same way
+$\gradt\lambda_i\cdot\vec t = -1$. So on the edge
+\[
+  \vec N_{ij}\cdot\vec t = \lambda_i\cdot1 - \lambda_j\cdot(-1) = \lambda_i + \lambda_j = 1 ,
+\]
+and the line integral of $\vec N_{ij}$ along its edge, $\int_0^1\vec N_{ij}\cdot\vec t\,\dd s$, equals $1$.
+
+\emph{2. Along the two other edges, its tangential component is zero.} On the edge opposite $\vec p_i$, $\lambda_i =
+0$, so $\vec N_{ij} = -\lambda_j\gradt\lambda_i$; but $\gradt\lambda_i$ is perpendicular to that edge (on which
+$\lambda_i$ is constant), so the tangential component vanishes. The same argument with $j$ handles the edge opposite
+$\vec p_j$.
+
+\emph{3. Its curl is constant.} With the product rule, $\curl_t(\lambda_i\gradt\lambda_j) = \gradt\lambda_i\times
+\gradt\lambda_j$ (the curl of a gradient is zero), so
+\[
+  \curl_t\vec N_{ij} = 2\,\gradt\lambda_i\times\gradt\lambda_j = \frac{1}{\abs{T}}
+\]
+for a counter-clockwise edge of a triangle of area $\abs{T}$. (\code{book/scripts/ch06\_whitney.py} checks all three
+properties numerically for the triangle of \cref{fig:pm-whitney}.)
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=3 by 1, horizontal sep=4mm}, width=0.37\linewidth,
+        height=0.33\linewidth, axis equal image, hide axis, clip=false, xmin=-0.2, xmax=2.2, ymin=-0.3, ymax=1.85]
+      \nextgroupplot[title={\small $\vec N_{01}$}]
+      \addplot[sgray, thick] coordinates {(0,0) (2,0) (0.7,1.6) (0,0)};
+      \addplot[sred, very thick] coordinates {(0,0) (2,0)};
+      \addplot[sblue, quiver={u=\thisrow{u0}, v=\thisrow{v0}, scale arrows=0.4}, -{Stealth[length=1.3mm]}]
+        table[x=x, y=y] {../figures/data/ch06_whitney.dat};
+      \node[font=\scriptsize, anchor=north east] at (axis cs:0,0) {$\vec p_0$};
+      \node[font=\scriptsize, anchor=north west] at (axis cs:2,0) {$\vec p_1$};
+      \node[font=\scriptsize, anchor=south] at (axis cs:0.7,1.6) {$\vec p_2$};
+      \nextgroupplot[title={\small $\vec N_{12}$}]
+      \addplot[sgray, thick] coordinates {(0,0) (2,0) (0.7,1.6) (0,0)};
+      \addplot[sred, very thick] coordinates {(2,0) (0.7,1.6)};
+      \addplot[sblue, quiver={u=\thisrow{u1}, v=\thisrow{v1}, scale arrows=0.4}, -{Stealth[length=1.3mm]}]
+        table[x=x, y=y] {../figures/data/ch06_whitney.dat};
+      \nextgroupplot[title={\small $\vec N_{20}$}]
+      \addplot[sgray, thick] coordinates {(0,0) (2,0) (0.7,1.6) (0,0)};
+      \addplot[sred, very thick] coordinates {(0.7,1.6) (0,0)};
+      \addplot[sblue, quiver={u=\thisrow{u2}, v=\thisrow{v2}, scale arrows=0.4}, -{Stealth[length=1.3mm]}]
+        table[x=x, y=y] {../figures/data/ch06_whitney.dat};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The three Whitney edge functions $\vec N_{ij} = \lambda_i\gradt\lambda_j - \lambda_j\gradt\lambda_i$ of one
+    triangle, sampled at points of a regular barycentric grid. Each circulates in the direction of its edge (red),
+    has a constant tangential component of integral $1$ along that edge and zero tangential component along the two
+    other edges, and a constant curl $1/\abs{T}$. Their normal components on the edges are not zero, and need not
+    match those of the neighbouring triangle. Data: \code{book/scripts/ch06\_whitney.py}.}
+  \label{fig:pm-whitney}
+\end{figure}
+
+\subsection{The global space and its unknowns}
+
+On the whole mesh, each edge gets one global function: on each of the (one or two) triangles sharing the edge, the
+local function of that edge, with a sign that makes both agree on the edge's global direction. The code orients
+every edge from its lower to its higher node number. The discrete transverse field is
+\[
+  \Ev_{t,h} = \sum_{\text{edges } k} e_k\,\vec N_k ,
+\]
+and by properties 1 and 2, the coefficient $e_k$ is exactly the line integral of $\Ev_{t,h}$ along edge $k$: a
+voltage, in volts. Because the tangential component on an edge depends only on that edge's coefficient, it is the
+same seen from both triangles: the field is tangentially continuous. Its normal component is free to jump. On a PEC
+wall, the tangential field must vanish, which is achieved by removing the unknowns of the wall's edges; no other
+condition is needed. The degrees of freedom have a physical meaning that the 3D solver will use: a 3D edge element has
+the same line integral as unknown, so a port edge shared by the 2D face mesh and the 3D mesh carries the same number
+in both.
+
+\subsection{Why edge elements have no spurious modes: the de Rham diagram}
+
+The deeper reason edge elements work is a structural property, best seen in a diagram (\cref{fig:pm-derham}). In the
+continuous problem, three spaces are linked by two operators. Scalar potentials $g$ (functions with a gradient,
+vanishing on the PEC walls) are mapped by $\gradt$ to transverse fields; transverse fields are mapped by $\curl_t$ to
+scalar curls. Two facts hold: the curl of a gradient is zero, and (on a cross-section without holes) every curl-free
+field is a gradient. Mathematicians say that the sequence
+\[
+  \{g\}\xrightarrow{\;\gradt\;}\{\Ev_t\}\xrightarrow{\;\curl_t\;}\{\curl_t\Ev_t\}
+\]
+is \emph{exact}: the image of each arrow is exactly the kernel of the next.
+
+The finite element spaces reproduce this sequence exactly. Take a P1 function $g_h$ with nodal values $g_n$. Its
+gradient is constant on each triangle and, along an edge from node $m$ to node $n$, its line integral is $g_n - g_m$.
+A Whitney field with these edge coefficients has the same line integrals as $\gradt g_h$ on every edge, and both
+are constant vectors on each triangle with the same three line integrals, hence equal: \emph{the gradient of a P1
+function is a Whitney field}, with coefficients $\vec e = \Mat D\vec g$, where $\Mat D$ is the edge--node incidence
+matrix ($-1$ at the start node, $+1$ at the end node of each edge). Next, the curl of a Whitney field on a triangle is
+the circulation around the triangle divided by its area (by property 3), that is the signed sum of its three edge
+coefficients over $\abs{T}$. For a gradient this sum is $(g_1 - g_0) + (g_2 - g_1) + (g_0 - g_2) = 0$: the discrete
+curl of the discrete gradient is exactly zero, $\Mat C\Mat D = 0$ for the triangle--edge incidence matrix $\Mat C$.
+Conversely, a Whitney field with zero circulation around every triangle is the gradient of a P1 function (build $g$ by
+summing edge coefficients along paths from a reference node; zero circulation makes the result path-independent on a
+cross-section without holes).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[node distance=2mm, box/.style={draw, rounded corners=2pt, align=center, font=\small,
+      minimum width=31mm, minimum height=9mm}, ar/.style={-{Stealth[length=2mm]}, thick}]
+    \node[box] (c0) at (-0.3,2.2) {potentials $g$\\[-1pt]{\scriptsize (zero on PEC)}};
+    \node[box] (c1) at (5,2.2) {transverse fields $\Ev_t$\\[-1pt]{\scriptsize tangential trace}};
+    \node[box] (c2) at (10.6,2.2) {curls $\curl_t\Ev_t$\\[-1pt]{\scriptsize square-integrable}};
+    \node[box, fill=sblue!6] (d0) at (-0.3,0) {P1: nodal values};
+    \node[box, fill=sblue!6] (d1) at (5,0) {Whitney: edge values};
+    \node[box, fill=sblue!6] (d2) at (10.6,0) {P0: one value per triangle};
+    \draw[ar] (c0) -- node[above, font=\small] {$\gradt$} (c1);
+    \draw[ar] (c1) -- node[above, font=\small] {$\curl_t$} (c2);
+    \draw[ar] (d0) -- node[above, font=\small] {$\Mat D$} node[below, font=\scriptsize] {differences} (d1);
+    \draw[ar] (d1) -- node[above, font=\small] {$\Mat C$} node[below, font=\scriptsize] {circulations} (d2);
+    \foreach \a/\b in {c0/d0, c1/d1, c2/d2} \draw[ar, sgray] (\a) -- node[right, font=\scriptsize] {interpolate} (\b);
+    % little pictures under the discrete spaces
+    \begin{scope}[shift={(-0.9,-1.55)}, scale=0.75]
+      \draw[sgray] (0,0) -- (1.6,0) -- (0.6,1.1) -- cycle;
+      \foreach \x/\y/\l in {0/0/g_0, 1.6/0/g_1, 0.6/1.1/g_2} {\fill[sblue] (\x,\y) circle (2pt); \node[font=\tiny, sblue] at (\x,\y-0.28) {$\l$};}
+    \end{scope}
+    \begin{scope}[shift={(4.4,-1.55)}, scale=0.75]
+      \draw[sgray] (0,0) -- (1.6,0) -- (0.6,1.1) -- cycle;
+      \draw[sred, thick, -{Stealth[length=1.5mm]}] (0.2,0) -- (1.4,0);
+      \draw[sred, thick, -{Stealth[length=1.5mm]}] (1.45,0.17) -- (0.75,0.93);
+      \draw[sred, thick, -{Stealth[length=1.5mm]}] (0.5,0.93) -- (0.1,0.17);
+    \end{scope}
+    \begin{scope}[shift={(10.0,-1.55)}, scale=0.75]
+      \fill[sgreen!30, draw=sgray] (0,0) -- (1.6,0) -- (0.6,1.1) -- cycle;
+      \draw[-{Stealth[length=1.3mm]}] (0.73,0.37) ++(0:0.17) arc (0:300:0.17);
+    \end{scope}
+    \node[font=\scriptsize, align=center] at (5,-2.35) {$\Mat C\Mat D = 0$: $(g_1-g_0)+(g_2-g_1)+(g_0-g_2) = 0$};
+  \end{tikzpicture}
+  \caption{The de Rham diagram of the mode problem. Top: the continuous spaces, linked by gradient and curl; the
+    curl of a gradient vanishes, and on a cross-section without holes every curl-free field is a gradient. Bottom:
+    the finite element spaces, linked by the incidence matrices $\Mat D$ (edge value = difference of the two nodal
+    values) and $\Mat C$ (triangle value = circulation of the three edge values, over the area). The bottom row has
+    the same structure as the top one, exactly, and interpolation commutes with the arrows. Nodal vector elements in
+    the middle would break the bottom row: the gradient of a P1 function is not a continuous piecewise linear field.}
+  \label{fig:pm-derham}
+\end{figure}
+
+Why does this matter for the eigenproblem? The left side of \cref{eq:pm-lscweak} contains $\int\mu_{\mathrm
+r}^{-1}\curl_t\Ev_t\,\curl_t\vec F_t$, which is blind to every curl-free field. In the continuous problem, the
+curl-free fields form an infinite-dimensional family that is handled by the right side (through $\phi$, whose
+equation is Gauss's law) and gives no physical mode. If the discrete space contains exactly the discrete gradients
+and nothing that is \enquote{almost} curl-free, this family is reproduced exactly and stays out of the way. With
+nodal elements, the discrete fields of small but non-zero curl are not gradients of anything in the scalar space;
+the eigenproblem cannot recognise them as the static family, and they appear as modes with arbitrary eigenvalues:
+the spurious modes. The rigorous version of this argument, with commuting interpolation operators and
+\enquote{discrete compactness}, is the theory of mixed finite elements for eigenproblems; \textcite{Boffi2010}
+gives a complete account and \textcite{Monk2003} the Maxwell-specific results.
+
+One more consequence is worth stating because it is physical. On a cross-section with holes, such as the coax, a
+curl-free field need not be a gradient of a function vanishing on all the conductors. The field $\gradt V$ of the
+electrostatic potential ($V = 1$ on the inner conductor, $0$ on the shield) is curl-free, tangentially zero on both
+conductors, but $V$ is not zero on the inner conductor. Such fields, one per conductor beyond the first, are exactly
+the TEM modes. A guide with $N+1$ separate conductors has $N$ TEM (or quasi-TEM) modes, and the discrete Whitney
+space contains exactly $N$ of these fields too, because its curl-free fields are exactly the differences of nodal
+values (\cref{exer:pm-tem}).
+
+\begin{insummary}
+The transverse field is discretised with Whitney edge functions $\lambda_i\gradt\lambda_j - \lambda_j\gradt\lambda_i$,
+whose coefficients are the line integrals of $\Ev_t$ along the edges: tangentially continuous, normally free, PEC
+imposed by removing wall edges. The P1 gradients are exactly the curl-free Whitney fields ($\Mat C\Mat D = 0$), so the
+discrete spaces form the same exact sequence as the continuous ones and the static family produces no spurious modes.
+\end{insummary}
+
+%======================================================================================================================
+\section{The discrete eigenproblem and how it is solved}
+\label{sec:pm-solve}
+
+\subsection{The matrices}
+
+We insert $\Ev_t = \sum_ke_k\vec N_k$ and $\phi = \sum_n\phi_n\lambda_n$ into \cref{eq:pm-lscweak}, and take as test
+functions each $\vec N_a$ (with $\psi = 0$) and each $\lambda_m$ (with $\vec F_t = 0$). The unknown vector is $\vec x
+= (\vec e,\vec\phi)$: edge voltages, then nodal values. The left side of \cref{eq:pm-lscweak} gives the matrix
+\[
+  \Mat A = \begin{pmatrix}\Mat K - k_0^2\Mat T_\varepsilon & 0\\ 0 & 0\end{pmatrix},
+\]
+and the right side, after expanding $(\Ev_t - \gradt\phi)\cdot(\vec F_t - \gradt\psi) = \Ev_t\cdot\vec F_t -
+\Ev_t\cdot\gradt\psi - \gradt\phi\cdot\vec F_t + \gradt\phi\cdot\gradt\psi$, the matrix
+\[
+  \Mat B = -\begin{pmatrix}\Mat T_\mu & -\Mat G\\ -\Mat G^\T & \Mat S - k_0^2\Mat M_\varepsilon\end{pmatrix} .
+\]
+The generalised eigenproblem is
+\begin{equation}
+  \Mat A\vec x = \beta^2\,\Mat B\vec x .
+  \label{eq:pm-gep}
+\end{equation}
+The blocks are integrals of products of basis functions, each with a material factor:
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+  \toprule
+  Block & Entry & Meaning\\
+  \midrule
+  $\Mat K$ & $\int\mu_{\mathrm r}^{-1}\curl_t\vec N_a\,\curl_t\vec N_b$ & curl--curl (magnetic energy of $H_z$)\\
+  $\Mat T_\varepsilon$, $\Mat T_\mu$ & $\int\epsr\vec N_a\cdot\vec N_b$, $\int\mu_{\mathrm r}^{-1}\vec N_a\cdot\vec N_b$ & edge mass matrices\\
+  $\Mat G$ & $\int\mu_{\mathrm r}^{-1}\vec N_a\cdot\gradt\lambda_n$ & coupling of edges and nodes\\
+  $\Mat S$, $\Mat M_\varepsilon$ & $\int\mu_{\mathrm r}^{-1}\gradt\lambda_m\cdot\gradt\lambda_n$, $\int\epsr\lambda_m\lambda_n$ &
+    nodal stiffness (as in \cref{ch:fem-static}) and mass\\
+  \bottomrule
+\end{tabular}
+\end{center}
+On each triangle the integrands are polynomials of degree at most two in the barycentric coordinates, and the
+materials are constant, so all element integrals are computed exactly (with the formula $\int_T\lambda_m\lambda_n =
+\abs{T}(1+\delta_{mn})/12$). The PEC walls are imposed by deleting the rows and columns of their edges and nodes.
+Both matrices are sparse and, since no complex conjugate was taken, symmetric ($\Mat A = \Mat A^\T$, $\Mat B =
+\Mat B^\T$) even when $\epsr$ or $\mu_{\mathrm r}$ is complex.
+
+\subsection{The trivial family at \texorpdfstring{$\beta^2 = 0$}{beta squared = 0}}
+
+The pencil has one family of solutions that are not modes. Take $\vec e = 0$ and any $\vec\phi$. The matrix $\Mat A$
+does not act on $\vec\phi$ at all, so $\Mat A\vec x = 0 = 0\cdot\Mat B\vec x$: every such vector is an eigenvector
+with $\beta^2 = 0$. Its field is zero: $\Ev_t = 0$, and $E_z = -\jj\beta\phi = 0$ because $\beta = 0$. These are
+artefacts of the substitution \eqref{eq:pm-lsc}, which is singular at $\beta = 0$. There are as many of them as free
+nodes, and the code discards them by their signature $\vec e\approx0$. They matter in practice only because they
+crowd the point $\beta^2 = 0$, as we will see when we compute modes near cut-off.
+
+\subsection{Shift and invert}
+
+The pencil has as many eigenvalues as unknowns, tens of thousands, and we want a handful: the largest values of
+$\beta^2$ (the travelling modes, fundamental first). The spectrum extends to $-\infty$ (evanescent modes with cut-off
+wavenumbers up to about $1/h$), so the eigenvalues we want are at its top end. They are computed by the
+\emph{shift-and-invert} Arnoldi method of ARPACK \parencite{Lehoucq1998}. Choose a number $\sigma$, the shift.
+If $\Mat A\vec x = \beta^2\Mat B\vec x$, then subtracting $\sigma\Mat B\vec x$ from both sides and solving,
+\[
+  (\Mat A - \sigma\Mat B)^{-1}\Mat B\,\vec x = \frac{1}{\beta^2 - \sigma}\,\vec x .
+\]
+The operator on the left has the same eigenvectors, with eigenvalues $\mu = 1/(\beta^2 - \sigma)$. The modes with
+$\beta^2$ closest to $\sigma$ have the largest $\abs{\mu}$, and the Arnoldi method finds the largest $\abs{\mu}$
+first. Each Arnoldi step costs one product with $\Mat B$ and one solve with $\Mat A - \sigma\Mat B$, which is
+factorised once by a sparse LU decomposition.
+
+Where to put the shift? For a lossless guide, no mode can travel slower than a plane wave in the densest material:
+$\beta^2\le k_0^2\max(\epsr\mu_{\mathrm r})$. The code places the default shift just above this bound,
+$\sigma = (1.001\,k_0)^2\max(\epsr\mu_{\mathrm r})$. Every eigenvalue lies below $\sigma$, and the nearest one is the
+fundamental mode. For WR42 at \SI{20}{GHz}, $\sigma = 1.002\,k_0^2$, the TE$_{10}$ eigenvalue $\beta^2 = 0.506\,k_0^2$
+is at distance $0.50\,k_0^2$, and the trivial family at distance $1.002\,k_0^2$: twice as far, and found later.
+To reach an evanescent mode, $\beta^2 < 0$, the shift must be placed near it on the negative axis (the argument
+\code{beta2} of \code{solve\_modes}); otherwise the trivial family at $0$, which is closer to any positive shift,
+is found first. The same crowding hides a mode exactly at cut-off ($\beta^2\approx0$); the dispersion diagram of
+\cref{fig:pm-disp} therefore has no finite element point at \SI{35}{GHz} for TE$_{01}$, whose cut-off is
+\SI{34.71}{GHz}.
+
+Two numerical details complete the solver. Lengths are scaled by the size of the cross-section before assembly, so
+that the matrix entries are of order one. And for lossless materials the pencil is real, its physical eigenvalues
+are real, and eigenvalues with a relative imaginary part above $10^{-8}$ are discarded as numerical artefacts. The
+propagation constant is then the root of $\beta^2$ with $\Imag\beta\le0$ (decay towards $+z$), and for a lossless
+travelling mode $\beta > 0$; an evanescent mode gets $\beta = -\jj\alpha$.
+
+\subsection{The TEM mode is exact on every mesh}
+
+There is a remarkable special case. In a homogeneous coax, take for $\vec e$ the edge differences of the discrete
+electrostatic potential $V_h$ of \cref{ch:fem-static} (the P1 function equal to $1$ on the inner conductor and $0$ on
+the shield that solves the discrete Laplace equation), and $\vec\phi = 0$. Since $\vec e$ is a discrete gradient,
+$\Mat K\vec e = 0$, and the first block row of \cref{eq:pm-gep} reads $-k_0^2\epsr\Mat T\vec e = \beta^2(-\Mat T\vec
+e)$, true for $\beta^2 = k_0^2\epsr$. The second block row reads $0 = \beta^2\,\Mat G^\T\vec e$, and $\Mat G^\T\vec e$
+is the vector $\int\gradt V_h\cdot\gradt\lambda_m$ over the free nodes, which is zero because $V_h$ solves the
+discrete Laplace equation. So the discrete TEM mode has $\beta = k_0\sqrt{\epsr}$ \emph{exactly}, on any mesh, and its
+transverse field is the discrete electrostatic field of \cref{ch:fem-static}. Check 5 confirms this to $10^{-14}$; it
+is a consistency check, not a measure of accuracy, and the accuracy of the coax is measured on its impedance instead.
+
+\subsection{Expected convergence}
+
+For a smooth problem, the eigenvalue error of lowest-order elements is the square of the energy-norm error of the
+eigenvector, for the same reason that made the energy capacitance of \cref{ch:fem-static} converge as $h^2$: an
+eigenvalue is a Rayleigh quotient, which is stationary at the exact eigenvector \parencite{Boffi2010}. So $\beta^2$, $k_c$
+and the integrated quantities built from the fields (power, impedances) are expected to converge as $\Order(h^2)$. The
+field $\Ev_t$ itself is only $\Order(h)$ accurate in the mean-square sense: on each edge its tangential component is
+constant, a staircase approximation of a smooth function. A curved conductor (the coax) is replaced by the inscribed
+polygon, which adds an $\Order(h^2)$ geometric error, as in \cref{ch:fem-static}.
+
+\begin{insummary}
+The discrete problem is a sparse, complex-symmetric generalised eigenproblem $\Mat A\vec x = \beta^2\Mat B\vec x$ with
+exact element integrals. Vectors $(0,\vec\phi)$ are trivial solutions at $\beta^2 = 0$. Shift-and-invert with a shift
+just above $k_0^2\max(\epsr\mu_{\mathrm r})$ returns the fundamental mode first; evanescent modes need a negative
+shift. The discrete TEM mode of a homogeneous coax is exact on every mesh; otherwise $\beta^2$ converges as $h^2$ and
+$\Ev_t$ as $h$.
+\end{insummary}
+
+%======================================================================================================================
+\section{Lossy and inhomogeneous guides}
+\label{sec:pm-lossy}
+
+\subsection{Loss: a complex permittivity}
+
+Nothing in the derivation assumed real materials. A lossy dielectric enters as $\epsr = \varepsilon'(1-\jj\tand)$,
+with the sign fixed by the time convention $\ee^{\jj\omega t}$, exactly as in \cref{ch:static}. The matrices become
+complex symmetric, the eigenvalue $\beta^2$ complex, and the code takes the root with $\Imag\beta\le0$. Why this one?
+Write $\beta = \beta_r + \jj\beta_i$. Then $\ee^{-\jj\beta z} = \ee^{-\jj\beta_rz}\,\ee^{\beta_iz}$, which decays towards
+$+z$ only if $\beta_i < 0$. The attenuation constant is $\alpha = -\Imag\beta$, and $\gamma = \jj\beta = \alpha +
+\jj\beta_r$ as on a transmission line.
+
+For a rectangular guide completely filled with a lossy dielectric, the hand solution of \cref{sec:pm-rect} goes
+through unchanged with $k_0^2$ replaced by $k_0^2\epsr$:
+\begin{equation}
+  \beta = \sqrt{k_0^2\varepsilon'(1-\jj\tand) - (\pi/a)^2}, \qquad \Imag\beta < 0 .
+  \label{eq:pm-lossyte}
+\end{equation}
+The quantity under the root has a positive real part (above cut-off) and a negative imaginary part, so it lies in the
+fourth quadrant of the complex plane, and so does its root with negative imaginary part: $\Real\beta > 0$, a wave
+travelling towards $+z$ while decaying. Had the loss been entered with the wrong sign, $\varepsilon'(1+\jj\tand)$,
+the root with $\Imag\beta < 0$ would have $\Real\beta < 0$: a wave travelling towards $-z$. Check 5 uses this as a
+test of the sign of the loss term in the assembled matrices.
+
+\begin{example}[Lossy TE$_{10}$ and lossy coax]\label{ex:pm-lossy}
+  WR42 filled with $\varepsilon' = 2.2$, $\tand = 0.01$, at \SI{20}{GHz}: \cref{eq:pm-lossyte} gives $\beta =
+  547.572 - 3.530\,\jj$ \si{rad/m}. The attenuation is $\alpha = \SI{3.53}{Np/m}$, or $8.686\alpha =
+  \SI{30.7}{dB/m}$, and the phase constant hardly differs from the lossless value \SI{547.561}{rad/m}. For the coax
+  with $\epsr = 2.1(1-0.02\,\jj)$, \cref{eq:pm-z0coax} gives a complex impedance $Z_0 = 51.826 + 0.518\,\jj$ \si{\ohm},
+  whose phase $\tfrac12\arctan(0.02) = \SI{0.0100}{rad}$ is positive: $Z_0 = \sqrt{\jj\omega L/(G+\jj\omega C)}$ for a
+  line with dielectric loss. Check 5 reproduces both to $1.5\times10^{-6}$ (\cref{sec:pm-verification}).
+\end{example}
+
+\subsection{A guide partly filled with dielectric}
+
+A uniform filling only rescales $k_0$. The real test of the formulation is a guide with two materials, where the
+mode is neither TE nor TM and the normal electric field jumps at the interface. Check 5 uses the WR42 guide with a
+dielectric slab of $\varepsilon_1 = 4$ on its bottom third, $0 < y < d = b/3$, and air ($\varepsilon_2 = 1$) above
+(\cref{fig:pm-lsm}a). The electric field of the fundamental mode is mostly vertical, so normal to the interface. An
+exact solution exists, which we now derive.
+
+\emph{The ansatz.} We look for a field with no $y$-component of $\Hv$, a \emph{longitudinal-section magnetic}
+(LSM) mode, by writing the magnetic field as the curl of a potential along $y$:
+\[
+  \Hv = \curl(\psi\,\vec{\hat y}) = \gradt\psi\times\vec{\hat y}\quad\Longrightarrow\quad H_x = -\partial_z\psi,\quad
+  H_y = 0,\quad H_z = \partial_x\psi .
+\]
+In each layer the material is homogeneous, and Ampère's law gives $\Ev = \curl\Hv/(\jj\omega\varepsilon_0\varepsilon_i)$.
+With the identity $\curl\curl(\psi\vec{\hat y}) = \grad(\partial_y\psi) - \vec{\hat y}\,\nabla^2\psi$,
+\[
+  E_x = \frac{\partial_x\partial_y\psi}{\jj\omega\varepsilon_0\varepsilon_i},\qquad
+  E_y = \frac{\partial_y^2\psi - \nabla^2\psi}{\jj\omega\varepsilon_0\varepsilon_i},\qquad
+  E_z = \frac{\partial_z\partial_y\psi}{\jj\omega\varepsilon_0\varepsilon_i} .
+\]
+Faraday's law then holds provided $\psi$ satisfies the Helmholtz equation $\nabla^2\psi + k_0^2\varepsilon_i\psi = 0$ in
+each layer. We take
+\[
+  \psi = \sin\frac{\pi x}{a}\,f(y)\,\ee^{-\jj\beta z} ,
+\]
+which reduces the Helmholtz equation to $f'' + k_i^2f = 0$ with
+\begin{equation}
+  k_i^2 = k_0^2\varepsilon_i - \left(\frac{\pi}{a}\right)^2 - \beta^2, \qquad i = 1, 2 .
+  \label{eq:pm-ki}
+\end{equation}
+
+\emph{The walls.} On the side walls $x = 0, a$, the tangential components $E_y$ and $E_z$ contain $\sin(\pi x/a)$
+and vanish. On the bottom and top walls $y = 0, b$, the tangential components $E_x$ and $E_z$ contain $f'(y)$, so we
+need $f'(0) = f'(b) = 0$. The solutions are
+\[
+  f = A\cos(k_1y)\quad(0<y<d), \qquad f = B\cos\bigl(k_2(b-y)\bigr)\quad(d<y<b) .
+\]
+
+\emph{The interface.} At $y = d$, the tangential fields must be continuous. The tangential magnetic field ($H_x =
+\jj\beta\psi$, $H_z = \partial_x\psi$) is proportional to $f$: so $f$ is continuous. The tangential electric field
+($E_x$, $E_z$) is proportional to $f'/\varepsilon_i$: so $f'/\varepsilon$ is continuous. These two conditions read
+\[
+  A\cos(k_1d) = B\cos\bigl(k_2(b-d)\bigr), \qquad -\frac{Ak_1\sin(k_1d)}{\varepsilon_1} = \frac{Bk_2\sin\bigl(k_2(b-d)\bigr)}{\varepsilon_2} .
+\]
+Dividing the second by the first eliminates $A$ and $B$ and gives the \emph{dispersion equation}
+\begin{equation}
+  \frac{k_1}{\varepsilon_1}\tan(k_1d) + \frac{k_2}{\varepsilon_2}\tan\bigl(k_2(b-d)\bigr) = 0 .
+  \label{eq:pm-lsmdisp}
+\end{equation}
+Through \cref{eq:pm-ki}, it is one equation for one unknown, $\beta$. When $\beta$ is large enough that $k_2^2 < 0$, the
+field in the air is evanescent in $y$: with $k_2 = \jj\kappa_2$, $k_2\tan(k_2x) = -\kappa_2\tanh(\kappa_2x)$, and the
+equation stays real. The fundamental mode, LSM$_{10}$, is its largest root below the bound $\sqrt{k_0^2\varepsilon_1 -
+(\pi/a)^2}$. Check 5 finds it by scanning a sign change of the equation multiplied by
+$\cos(k_1d)\cos(k_2(b-d))$, which removes the poles of the tangents, and refining it with Brent's method.
+
+\emph{The normal field jumps.} The vertical field is $E_y = ((\pi/a)^2 + \beta^2)\,\psi/(\jj\omega\varepsilon_0
+\varepsilon_i)$, proportional to $f/\varepsilon_i$. Since $f$ is continuous, $E_y$ jumps at the interface by the
+ratio of the permittivities, a factor of four here, while $\varepsilon E_y$ is continuous. A Whitney field can
+represent this jump, because only its tangential part is continuous; a nodal field could not.
+
+\begin{example}[The slab-loaded WR42 at \SI{20}{GHz}]\label{ex:pm-lsm}
+  With $d = b/3 = \SI{1.439}{mm}$, the root of \cref{eq:pm-lsmdisp} is $\beta = \SI{432.926}{rad/m}$, so $\beta/k_0 =
+  1.033$: the mode is slower than light in air but much faster than in the slab ($\sqrt4 = 2$). In the slab,
+  $k_1 = \SI{654.7}{rad/m}$ and $k_1d = 0.94$, less than a quarter period. In the air, $k_2^2 < 0$ with $\kappa_2 =
+  \SI{313.8}{Np/m}$: the field decays upwards from the slab, and the mode is guided mostly by the dielectric. It lies,
+  as it must, between the empty guide (\SI{298.3}{rad/m}) and the guide completely filled with $\varepsilon = 4$
+  (\SI{784.9}{rad/m}).
+\end{example}
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.3\linewidth}\centering
+    \begin{tikzpicture}[scale=0.32]
+      \fill[conductor] (-0.4,-0.4) rectangle (11.068,4.718);
+      \fill[white] (0,0) rectangle (10.668,4.318);
+      \fill[substrate] (0,0) rectangle (10.668,1.439);
+      \node[font=\scriptsize] at (5.334,0.72) {$\varepsilon_1 = 4$};
+      \node[font=\scriptsize] at (5.334,3.0) {air};
+      \draw[{Stealth[length=1mm]}-{Stealth[length=1mm]}] (11.7,0) -- node[right, font=\scriptsize] {$d$} (11.7,1.439);
+      \draw[{Stealth[length=1mm]}-{Stealth[length=1mm]}] (0,5.3) -- node[above, font=\scriptsize] {$a$} (10.668,5.3);
+    \end{tikzpicture}
+    \vspace{6mm}
+    \caption{Cross-section, $d = b/3$.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.36\linewidth}\centering
+    \begin{tikzpicture}
+      \begin{axis}[sifem, width=\linewidth, height=1.0\linewidth, xlabel={$f$ [\si{GHz}]}, ylabel={$\beta$ [\si{rad/m}]},
+          xmin=10, xmax=40, ymin=0, ymax=1600, legend pos=north west, legend cell align=left,
+          legend style={font=\tiny}, unbounded coords=jump, y tick label style={/pgf/number format/1000 sep={}}]
+        \addplot[sgray, dashed] table[x=f, y=empty] {../figures/data/ch06_lsm_disp.dat};
+        \addlegendentry{empty, TE$_{10}$}
+        \addplot[sgray, densely dotted, thick] table[x=f, y=filled] {../figures/data/ch06_lsm_disp.dat};
+        \addlegendentry{filled $\varepsilon = 4$}
+        \addplot[sblue, thick] table[x=f, y=lsm] {../figures/data/ch06_lsm_disp.dat};
+        \addlegendentry{LSM$_{10}$, exact}
+        \addplot[only marks, mark=*, mark size=1.4pt, sred] table[x=f, y=fem] {../figures/data/ch06_lsm_fem.dat};
+        \addlegendentry{FEM}
+      \end{axis}
+    \end{tikzpicture}
+    \caption{Dispersion.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.3\linewidth}\centering
+    \begin{tikzpicture}
+      \begin{axis}[sifem, width=\linewidth, height=1.2\linewidth, xlabel={$E_y/\max E_y$}, ylabel={$y$ [\si{mm}]},
+          xmin=0, xmax=1.05, ymin=0, ymax=4.318, legend pos=south east, legend style={font=\tiny},
+          legend cell align=left]
+        \addplot[sblue, thick] table[x=exact, y=y] {../figures/data/ch06_lsm_profile.dat};
+        \addlegendentry{exact}
+        \addplot[sred, densely dashed, thick] table[x=fem, y=y] {../figures/data/ch06_lsm_profile.dat};
+        \addlegendentry{FEM}
+        \addplot[sgray, thin] coordinates {(0,1.4393) (1.05,1.4393)};
+      \end{axis}
+    \end{tikzpicture}
+    \caption{$E_y(a/2, y)$, \SI{20}{GHz}.}
+  \end{subfigure}
+  \caption{The slab-loaded WR42 guide. (a) A dielectric $\varepsilon_1 = 4$ fills the bottom third. (b) The propagation
+    constant of the fundamental LSM$_{10}$ mode, from the exact dispersion equation \eqref{eq:pm-lsmdisp} (line) and
+    from the mode solver on a coarse $44\times18$ mesh (dots, errors $2\times10^{-5}$ to $7\times10^{-4}$); at low
+    frequency it follows the empty guide, at high frequency the filled one. (c) The vertical field on the centre
+    line: it jumps by the factor $\varepsilon_1/\varepsilon_2 = 4$ at the interface (gray line), which the
+    tangentially continuous Whitney field reproduces; the FEM field is a staircase, constant along each mesh edge.
+    Data: \code{book/scripts/ch06\_lsm.py}.}
+  \label{fig:pm-lsm}
+\end{figure}
+
+\Cref{fig:pm-lsm}b shows how the mode changes character with frequency. Near its cut-off (about \SI{12}{GHz}) the
+field fills the whole guide and $\beta$ is close to that of the empty guide; at \SI{40}{GHz} it is concentrated in
+the slab and $\beta$ approaches the filled-guide value. This is the same physics as the dispersion of a microstrip in
+\cref{ch:static}: as the frequency rises, the field moves into the denser dielectric and the wave slows down.
+
+\begin{insummary}
+Loss enters as $\epsr = \varepsilon'(1-\jj\tand)$; the matrices become complex symmetric and the root with
+$\Imag\beta < 0$ is taken, which then has $\Real\beta > 0$. A slab-loaded guide has an exact LSM$_{10}$ mode, from
+$\Hv = \curl(\psi\vec{\hat y})$ and continuity of $f$ and $f'/\varepsilon$: $(k_1/\varepsilon_1)\tan k_1d +
+(k_2/\varepsilon_2)\tan k_2(b-d) = 0$. Its normal field jumps by $\varepsilon_1/\varepsilon_2$, which edge
+elements reproduce.
+\end{insummary}
+
+%======================================================================================================================
+\section{Fields from the eigenvector}
+\label{sec:pm-fields}
+
+\subsection{Electric field}
+
+The eigenvector $(\vec e,\vec\phi)$ gives the electric field directly: $\Ev_t = \sum_ke_k\vec N_k$, linear on each
+triangle, and $E_z = -\jj\beta\sum_n\phi_n\lambda_n$, from the substitution \eqref{eq:pm-lsc}.
+
+\subsection{Magnetic field from Faraday's law}
+
+The magnetic field follows from Faraday's law, $\Hv = (\jj/\omega\mu_0\mu_{\mathrm r})\curl\Ev$, with the split
+curl of \cref{eq:pm-curlsplit}. Its transverse part comes from the transverse part of the curl,
+$-\zh\times(\gradt E_z + \jj\beta\Ev_t) = -\jj\beta\,\zh\times(\Ev_t - \gradt\phi)$, so
+\begin{equation}
+  \Hv_t = \frac{\jj}{\omega\mu_0\mu_{\mathrm r}}\bigl(-\jj\beta\bigr)\zh\times(\Ev_t - \gradt\phi)
+  = \frac{\beta}{\omega\mu_0\mu_{\mathrm r}}\,\zh\times\bigl(\Ev_t - \gradt\phi\bigr) ,
+  \qquad
+  H_z = \frac{\jj}{\omega\mu_0\mu_{\mathrm r}}\,\curl_t\Ev_t .
+  \label{eq:pm-Ht}
+\end{equation}
+This is the physical meaning of the combination $\Ev_t - \gradt\phi$ that appeared in \cref{eq:pm-lscweak}: it is
+$\Hv_t$ rotated by $-\ang{90}$ and rescaled. For TE$_{10}$ ($\phi = 0$, $\Ev_t = E_y\vec{\hat y}$) the formula gives
+$\Hv_t = (\beta/\omega\mu_0)\,\zh\times\vec{\hat y}\,E_y = -(\beta/\omega\mu_0)E_y\,\vec{\hat x}$, the hand result
+\eqref{eq:pm-te10H}. For a TEM mode ($\phi = 0$, $\beta = k_0\sqrt{\epsr}$) it gives $\Hv_t = \zh\times\Ev_t/\eta$ with
+$\eta = \eta_0\sqrt{\mu_{\mathrm r}/\epsr}$. On each triangle $\Hv_t$ is linear (a Whitney field minus a constant),
+and $H_z$ is constant.
+
+\subsection{Power}
+
+The complex power carried through the port by the mode is
+\begin{equation}
+  P = \frac12\int_\Omega(\Ev_t\times\Hv_t^*)\cdot\zh\,\dd A .
+  \label{eq:pm-P}
+\end{equation}
+The integrand is a product of two linear functions on each triangle, a quadratic, and the three-point rule at the edge
+midpoints integrates quadratics exactly. The power of the discrete mode is therefore computed without quadrature
+error. For a lossless travelling mode $P$ is real; for an evanescent mode it is imaginary (\cref{sec:pm-rect}).
+
+\Cref{fig:pm-te10map} shows the computed TE$_{10}$ field of WR42 at \SI{20}{GHz}, normalised to one watt, and
+\cref{fig:pm-profile} compares its profile with $E_0\sin(\pi x/a)$, where $E_0 = \sqrt{4Z_{\mathrm{TE}}P/(ab)} =
+\SI{6780}{V/m}$ for $P = \SI{1}{W}$ (we derive this amplitude in \cref{sec:pm-imp}). On the coarse mesh the
+staircase nature of the field is visible: along a horizontal line, $E_y$ is constant across each column of triangles
+and changes in steps. The steps shrink in proportion to $h$, and the mean-square error of $\Ev_t$ falls from
+$4.6\times10^{-2}$ ($n = 20$) to $5.7\times10^{-3}$ ($n = 160$), exactly first order, while $\beta$ is accurate to
+$5\times10^{-6}$ on the finest mesh.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=0.86\linewidth, axis equal image, xmin=0, xmax=10.668, ymin=0, ymax=4.318,
+        xlabel={$x$ [\si{mm}]}, ylabel={$y$ [\si{mm}]}, colormap/blackwhite, colormap={sb}{color=(white) color=(sblue!25)
+        color=(sblue!70) color=(sblue!60!black)}, colorbar, colorbar style={ylabel={$\abs{\Ev_t}$ [\si{V/m}]},
+        width=3mm, y tick label style={/pgf/number format/1000 sep={}, font=\scriptsize}}, enlargelimits=false,
+        point meta min=0, point meta max=6800, y label style={yshift=-2mm}]
+      \addplot[matrix plot*, mesh/cols=64, point meta=explicit] table[x=x, y=y, meta=E] {../figures/data/ch06_te10_map.dat};
+      \addplot[black, quiver={u=\thisrow{Ex}, v=\thisrow{Ey}, scale arrows=0.00011}, -{Stealth[length=1.2mm]}]
+        table[x=x, y=y] {../figures/data/ch06_te10_arrows.dat};
+      \addplot[sred, very thick] coordinates {(5.334,0) (5.334,4.318)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The computed TE$_{10}$ mode of WR42 at \SI{20}{GHz} (mesh $n = 40$, \num{1976} edges), normalised to
+    $P = \SI{1}{W}$ with the sign fixed by the integration line (red): magnitude of $\Ev_t$ (colour) and direction
+    (arrows, on a coarse grid). The field is vertical, zero on the side walls and \SI{6.78}{kV/m} in the middle.
+    Data: \code{book/scripts/ch06\_te10.py}.}
+  \label{fig:pm-te10map}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.75\linewidth, height=0.42\linewidth, xlabel={$x$ [\si{mm}]},
+        ylabel={$E_y$ [\si{V/m}]}, xmin=0, xmax=10.668, ymin=0, ymax=7500, legend style={at={(0.5,0.04)}, anchor=south},
+        legend cell align=left, y tick label style={/pgf/number format/1000 sep={}}]
+      \addplot[black, thick] table[x=x, y=exact] {../figures/data/ch06_te10_profile.dat};
+      \addlegendentry{$E_0\sin(\pi x/a)$, $E_0 = \SI{6780}{V/m}$}
+      \addplot[sred, thick] table[x=x, y=Ey8] {../figures/data/ch06_te10_profile.dat};
+      \addlegendentry{FEM, $n = 8$}
+      \addplot[sblue, thick, densely dashed] table[x=x, y=Ey40] {../figures/data/ch06_te10_profile.dat};
+      \addlegendentry{FEM, $n = 40$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Profile of $E_y$ across the guide, near mid-height ($y = 0.47b$), against the exact TE$_{10}$ field with the
+    same power. With $n = 8$ cells across the width, the Whitney field is a visible staircase (constant tangential
+    component along each vertical edge, linear variation of the normal component inside each triangle); with $n = 40$
+    it is indistinguishable at this scale. Data: \code{book/scripts/ch06\_te10.py}.}
+  \label{fig:pm-profile}
+\end{figure}
+
+\begin{insummary}
+From the eigenvector: $\Ev_t = \sum e_k\vec N_k$, $E_z = -\jj\beta\phi$, $\Hv_t = (\beta/\omega\mu)\,\zh\times(\Ev_t -
+\gradt\phi)$, $H_z = (\jj/\omega\mu)\curl_t\Ev_t$. The power $\tfrac12\int\Ev_t\times\Hv_t^*$ is integrated exactly. The
+field is first-order accurate (a staircase on coarse meshes), the propagation constant second-order.
+\end{insummary}
+
+%======================================================================================================================
+\section{Modal orthogonality}
+\label{sec:pm-orth}
+
+\subsection{Why the 3D solver needs it}
+
+On a port face the 3D solution is a superposition of modes. To compute an S-parameter, the solver must extract from
+this field the amplitude of one particular mode. With two travelling modes, say TE$_{10}$ and TE$_{20}$ of WR42 at
+\SI{30}{GHz}, the field on the face is $\Ev_t = c_1\vec e_1 + c_2\vec e_2$, and we want $c_1$ without knowing $c_2$.
+This is possible if there is a product of fields for which the modes are orthogonal: then multiplying the field by a
+suitable partner of mode 1 and integrating kills mode 2 and returns $c_1$. This section shows that the right product
+is the \emph{unconjugated} cross product,
+\begin{equation}
+  \int_\Omega(\vec e_m\times\vec h_n)\cdot\zh\,\dd A = 0\qquad\text{for } m\ne n ,
+  \label{eq:pm-orth}
+\end{equation}
+and that it holds even with lossy materials.
+
+\subsection{Derivation from reciprocity}
+
+Let $(\Ev_1,\Hv_1)$ and $(\Ev_2,\Hv_2)$ be two source-free solutions of Maxwell's equations in the same guide, with
+the same frequency. From the two curl equations and the vector identity $\divg(\vec U\times\vec W) = \vec
+W\cdot\curl\vec U - \vec U\cdot\curl\vec W$,
+\[
+  \divg(\Ev_1\times\Hv_2) = \Hv_2\cdot(-\jj\omega\mu\Hv_1) - \Ev_1\cdot(\jj\omega\varepsilon\Ev_2),
+\]
+and exchanging the indices,
+\[
+  \divg(\Ev_2\times\Hv_1) = \Hv_1\cdot(-\jj\omega\mu\Hv_2) - \Ev_2\cdot(\jj\omega\varepsilon\Ev_1) .
+\]
+The right-hand sides are equal, because $\mu$ and $\varepsilon$ are scalars (they may be complex: nothing is
+conjugated). So
+\begin{equation}
+  \divg\bigl(\Ev_1\times\Hv_2 - \Ev_2\times\Hv_1\bigr) = 0 .
+  \label{eq:pm-lorentz}
+\end{equation}
+This is the Lorentz reciprocity identity. Integrate it over a piece of guide between two cross-sections $z = z_a$ and
+$z = z_b$. On the metal walls the integrand of the surface term is $(\Ev_1\times\Hv_2)\cdot\vec\nu = (\vec\nu\times
+\Ev_1)\cdot\Hv_2 = 0$ (no tangential $\Ev$ on PEC), and similarly for the other product. Only the two cross-sections
+remain, and the divergence theorem says that
+\[
+  Q(z) = \int_\Omega\bigl(\Ev_1\times\Hv_2 - \Ev_2\times\Hv_1\bigr)\cdot\zh\,\dd A
+\]
+has the same value at $z_a$ and $z_b$: it does not depend on $z$.
+
+Now choose the two fields. Let field 1 be mode $m$ travelling forward, $(\vec e_m + e_{zm}\zh,\ \vec h_m + h_{zm}\zh)
+\ee^{-\jj\beta_mz}$. For field 2 we use mode $n$ travelling \emph{backward}. A backward mode is the mirror image of the
+forward one: its transverse electric field is the same, its transverse magnetic field changes sign (the power flows
+the other way), and the longitudinal components do the opposite. Only the transverse parts enter the $z$-component
+of a cross product, so
+\[
+  Q(z) = \ee^{-\jj(\beta_m - \beta_n)z}\int_\Omega\bigl(\vec e_m\times(-\vec h_n) - \vec e_n\times\vec h_m\bigr)\cdot\zh\,\dd A .
+\]
+If $\beta_m\ne\beta_n$, the exponential changes with $z$, and $Q$ can only be constant if the integral vanishes:
+\[
+  \int_\Omega(\vec e_m\times\vec h_n + \vec e_n\times\vec h_m)\cdot\zh\,\dd A = 0 .
+\]
+Repeating the argument with mode $n$ travelling forward gives the factor $\ee^{-\jj(\beta_m + \beta_n)z}$ and, if
+$\beta_m + \beta_n\ne0$,
+\[
+  \int_\Omega(\vec e_m\times\vec h_n - \vec e_n\times\vec h_m)\cdot\zh\,\dd A = 0 .
+\]
+Adding the two equations gives \cref{eq:pm-orth}. No complex conjugate appears anywhere, and no assumption of a
+lossless material was made: the unconjugated orthogonality holds in lossy, inhomogeneous guides, for travelling and
+evanescent modes alike \parencite{Collin2001}.
+
+The familiar \emph{power} orthogonality, $\int\vec e_m\times\vec h_n^*\cdot\zh = 0$, which says that the powers of
+different modes add, is a different statement. It holds for lossless guides and travelling modes, where the fields
+can be taken real; in a lossy guide it fails. This is why the code, and the 3D port condition, use the unconjugated
+product throughout.
+
+\subsection{Extracting an amplitude}
+
+Define the \emph{unconjugated norm} of mode $m$,
+\begin{equation}
+  N_m = \int_\Omega(\vec e_m\times\vec h_m)\cdot\zh\,\dd A .
+  \label{eq:pm-N}
+\end{equation}
+If a field on the port face is $\Ev_t = \sum_nc_n\vec e_n$, then by \cref{eq:pm-orth}
+\begin{equation}
+  c_m = \frac{1}{N_m}\int_\Omega(\Ev_t\times\vec h_m)\cdot\zh\,\dd A .
+  \label{eq:pm-amplitude}
+\end{equation}
+In the discrete setting the field on the face is given by its edge coefficients $\vec x$, and the integral is
+linear in them: $\int(\Ev_t\times\vec h_m)\cdot\zh = \vec u_m\cdot\vec x$ with $u_{m,k} = \int(\vec N_k\times\vec
+h_m)\cdot\zh\,\dd A$, one number per edge. This vector $\vec u_m$ is what the code calls \code{u\_vector}, and $c_m =
+(\vec u_m\cdot\vec x)/N_m$ is \code{amplitude}.
+
+\subsection{Discrete orthogonality is exact}
+
+Is \cref{eq:pm-orth} true for the computed modes, or only approximately? It is exact, to round-off, and the reason is
+the symmetry of the pencil. For two eigenpairs of a complex-symmetric pencil with $\beta_m^2\ne\beta_n^2$, the usual
+argument gives $\vec x_n^\T\Mat A\vec x_m = \beta_m^2\vec x_n^\T\Mat B\vec x_m$ and, transposing, $=\beta_n^2\vec
+x_n^\T\Mat B\vec x_m$; subtracting, $\vec x_n^\T\Mat B\vec x_m = 0$. Now compute the cross product of the discrete
+modes with \cref{eq:pm-Ht}. For transverse vectors, $(\vec p\times(\zh\times\vec q))\cdot\zh = \vec p\cdot\vec q$, so
+\[
+  \int(\vec e_m\times\vec h_n)\cdot\zh\,\dd A = \frac{\beta_n}{\omega\mu_0}\int\mu_{\mathrm r}^{-1}\Ev_{t,m}\cdot
+  (\Ev_{t,n} - \gradt\phi_n)\,\dd A = \frac{\beta_n}{\omega\mu_0}\,\vec e_m^\T(\Mat T_\mu\vec e_n - \Mat G\vec\phi_n) .
+\]
+The second block row of \cref{eq:pm-gep} (where $\Mat A$ is zero) says that $\Mat G^\T\vec e_n = (\Mat S -
+k_0^2\Mat M_\varepsilon)\vec\phi_n$ for $\beta_n\ne0$. Using it, $\vec x_m^\T\Mat B\vec x_n$ reduces to
+$-\vec e_m^\T(\Mat T_\mu\vec e_n - \Mat G\vec\phi_n)$, and therefore
+\[
+  \int(\vec e_m\times\vec h_n)\cdot\zh\,\dd A = -\frac{\beta_n}{\omega\mu_0}\,\vec x_m^\T\Mat B\vec x_n = 0 .
+\]
+The discrete modes inherit the orthogonality exactly, provided that the magnetic field, the vector $\vec u$ and the
+quadrature are computed consistently with the assembled matrices. Check 5 measures it for TE$_{10}$ and TE$_{20}$ at
+\SI{30}{GHz}: $8.5\times10^{-17}$. Since no line of the code imposes it, this is an independent test of the
+post-processing.
+
+\begin{insummary}
+Lorentz reciprocity gives $\int(\vec e_m\times\vec h_n)\cdot\zh = 0$ for $m\ne n$, without conjugates, so it holds in
+lossy guides. The amplitude of mode $m$ in a port field is $c_m = \int(\Ev_t\times\vec h_m)\cdot\zh/N_m = (\vec
+u_m\cdot\vec x)/N_m$. For the discrete modes this orthogonality is the $\Mat B$-orthogonality of the eigenvectors and
+holds to round-off.
+\end{insummary}
+
+%======================================================================================================================
+\section{Normalisation and sign}
+\label{sec:pm-norm}
+
+\subsection{One watt}
+
+An eigenvector is defined up to a complex factor: if $\vec x$ solves \cref{eq:pm-gep}, so does $s\vec x$ for any
+$s\ne0$. To be used as a port, the mode must be scaled. The code scales every travelling mode so that it carries one
+watt,
+\[
+  \Real P = \frac12\Real\int_\Omega(\vec e\times\vec h^*)\cdot\zh\,\dd A = \SI{1}{W} .
+\]
+This fixes $\abs{s}$. With this normalisation, the amplitudes $a$ and $b$ of \cref{eq:pm-portfield} are
+\emph{power waves}: a wave of amplitude $a$ carries $\abs{a}^2$ watts, and $\abs{S_{21}}^2$ is the fraction of power
+transmitted. The S-parameters are then those of the modes themselves, without reference to any impedance.
+
+For a lossless travelling mode, once the phase is fixed so that $\vec e$ and $\vec h$ are real, the unconjugated norm
+\eqref{eq:pm-N} and the power are related simply: $P = \tfrac12N$, so $N = 2$. Check 5 confirms $\Real P = 1$ and
+$N = 2$ to $10^{-15}$ on every mesh (consistency checks: the code imposes them).
+
+An evanescent mode carries no power, $\Real P\approx0$, and cannot be normalised this way. The code then scales it so
+that $\abs{N} = 2$, the value a travelling mode would have. This choice is arbitrary but harmless: in a port with
+several modes, the amplitude of each is extracted with its own $N_m$, \cref{eq:pm-amplitude}, and the scale cancels.
+
+\subsection{The sign: an integration line}
+
+The power fixes the modulus of $s$, not its phase: $\ee^{\jj\theta}\vec x$ carries the same power for any
+$\theta$. The phase is arbitrary for the eigensolver (ARPACK starts from a random vector) but not for the user. A
+reflection coefficient $b/a$ measured on a mode $\vec e$ becomes $b/a$ with $-\vec e$ unchanged, but a transmission
+coefficient between two ports changes sign if one of the two modes is flipped. For a combiner or a phase shifter, the
+design quantity is precisely a phase, and the modes must be fixed in a reproducible way.
+
+The convention, borrowed from commercial solvers, is an \emph{integration line}: a segment drawn across the port
+face by the user. The code computes the voltage along it,
+\[
+  V = \int_{\text{line}}\Ev_t\cdot\dd\vec l ,
+\]
+and multiplies the mode by $V^*/\abs{V}$, which makes $V$ real and positive. For WR42, the line goes from the middle
+of the bottom wall to the middle of the top wall (\cref{fig:pm-wr42}), so the TE$_{10}$ field points upwards. For the
+coax it goes radially outwards (\cref{fig:pm-coax}). The voltage of a discrete field is computed exactly: the code
+cuts the line at its crossings with mesh edges, and on each piece the field is linear, so the midpoint rule is exact.
+For the one-watt TE$_{10}$ mode, $V = E_0b = \SI{29.28}{V}$ by hand (\cref{sec:pm-imp}), and the code gives
+\SI{29.277}{V} on the $n = 40$ mesh.
+
+If a mode has no voltage on the line, for instance TE$_{20}$ with the centre line (its field changes sign at
+$x = a/2$), the phase cannot be fixed this way. The code then makes the largest edge coefficient real and positive,
+and warns: such a phase is reproducible for a given mesh but has no geometric meaning, and a second line should be
+given if the phase of that mode matters.
+
+\begin{insummary}
+Each travelling mode is scaled to $\Real P = \SI{1}{W}$ (then $N = 2$), so that port amplitudes are power waves;
+evanescent modes are scaled to $\abs{N} = 2$. The arbitrary phase is fixed by an integration line: the voltage along
+it is made real and positive. Without a valid line the phase is arbitrary with respect to the geometry.
+\end{insummary}
+
+%======================================================================================================================
+\section{Three impedance definitions}
+\label{sec:pm-imp}
+
+\subsection{Why an impedance, and why three}
+
+The S-parameters of the previous section are defined by power waves and need no impedance. Yet engineers want one:
+to renormalise S-parameters to \SI{50}{\ohm}, to compare a guide with a transmission-line model, or to design a
+matching section. For a TEM line, the impedance is $Z_0 = V/I$, unambiguous because the voltage between the
+conductors does not depend on the path. For a hollow waveguide there is no unique voltage: the transverse electric
+field is not a gradient, and $\int\Ev_t\cdot\dd\vec l$ depends on the path. Three quantities are available instead: the
+power $P$ (well defined), a voltage $V$ along a chosen line, and a current $I$ on a chosen conductor. Any two of them
+define an impedance. With peak phasors,
+\begin{equation}
+  Z_{pv} = \frac{VV^*}{2P^*}, \qquad Z_{pi} = \frac{2P}{II^*}, \qquad Z_{vi} = \sqrt{Z_{pv}Z_{pi}} .
+  \label{eq:pm-Zdefs}
+\end{equation}
+The names say which two quantities are used. The conjugate in $Z_{pv}$ and its absence in $Z_{pi}$ make both
+reduce to the same complex number on a lossy TEM line, as we now check.
+
+\subsection{The TEM case: all three agree}
+
+On a TEM line the power and the circuit quantities are related by $P = \tfrac12VI^*$, the power of a voltage $V$ and a
+current $I$ in phase (for a matched travelling wave, $V = Z_0I$). Then
+\[
+  Z_{pv} = \frac{VV^*}{2\cdot\tfrac12V^*I} = \frac{V}{I}, \qquad Z_{pi} = \frac{2\cdot\tfrac12VI^*}{II^*} = \frac{V}{I},
+  \qquad Z_{vi} = \frac{V}{I} .
+\]
+All three equal $Z_0$. For the coax of \cref{ex:pm-coax}, they are \SI{51.833}{\ohm}.
+
+\subsection{The TE\texorpdfstring{$_{10}$}{10} case: three different numbers}
+
+For TE$_{10}$ we compute the three ingredients by hand, with $E_y = E_0\sin(\pi x/a)$ and $H_x = -E_y/Z_{\mathrm{TE}}$.
+
+\emph{Power.} Only $E_y$ and $H_x$ contribute to $(\Ev\times\Hv^*)\cdot\zh = E_xH_y^* - E_yH_x^*$:
+\[
+  P = \frac12\int_0^a\!\!\int_0^b\frac{E_0^2}{Z_{\mathrm{TE}}}\sin^2\frac{\pi x}{a}\,\dd y\,\dd x
+    = \frac{E_0^2}{2Z_{\mathrm{TE}}}\cdot b\cdot\frac a2 = \frac{E_0^2ab}{4Z_{\mathrm{TE}}} .
+\]
+For $P = \SI{1}{W}$ this gives $E_0 = \sqrt{4Z_{\mathrm{TE}}/(ab)} = \SI{6780}{V/m}$ for WR42 at \SI{20}{GHz}.
+
+\emph{Voltage.} Along the centre line $x = a/2$ from bottom to top, where $E_y = E_0$,
+\[
+  V = \int_0^bE_0\,\dd y = E_0b ,
+\]
+\SI{29.28}{V} for one watt. Along a parallel line at $x = a/4$ we would get $E_0b\sin(\pi/4) = \SI{20.70}{V}$: the
+voltage depends on the line, which is the root of the problem. The centre line gives the largest value and is the
+standard choice.
+
+\emph{Current.} The magnetic field at the bottom wall induces a surface current $\vec J_s = \nv\times\Hv$, with $\nv =
+\vec{\hat y}$ pointing into the guide. With $\Hv = H_x\vec{\hat x}$ (plus $H_z$, which gives a transverse current),
+the longitudinal current density is $J_z = (\vec{\hat y}\times\vec{\hat x})_zH_x = -H_x = E_0\sin(\pi x/a)/Z_{\mathrm{TE}}$.
+The total longitudinal current on the bottom wall is
+\[
+  I = \int_0^a\frac{E_0}{Z_{\mathrm{TE}}}\sin\frac{\pi x}{a}\,\dd x = \frac{2aE_0}{\pi Z_{\mathrm{TE}}} ,
+\]
+\SI{87.0}{mA} for one watt. (The top wall carries the opposite current: the two broad walls play the roles of the
+two conductors of a line.)
+
+\emph{The three impedances.} Inserting these into \cref{eq:pm-Zdefs},
+\begin{align}
+  Z_{pv} &= \frac{E_0^2b^2}{2\,E_0^2ab/(4Z_{\mathrm{TE}})} = 2\,\frac ba\,Z_{\mathrm{TE}}, \notag\\
+  Z_{pi} &= \frac{2\,E_0^2ab/(4Z_{\mathrm{TE}})}{4a^2E_0^2/(\pi^2Z_{\mathrm{TE}}^2)} = \frac{\pi^2}{8}\,\frac ba\,Z_{\mathrm{TE}},
+    \label{eq:pm-Zte10}\\
+  Z_{vi} &= \frac{V}{I} = \frac{E_0b\,\pi Z_{\mathrm{TE}}}{2aE_0} = \frac\pi2\,\frac ba\,Z_{\mathrm{TE}} . \notag
+\end{align}
+(One checks that $\sqrt{Z_{pv}Z_{pi}} = \sqrt{2\pi^2/8}\,(b/a)Z_{\mathrm{TE}} = (\pi/2)(b/a)Z_{\mathrm{TE}}$, consistent.)
+The three share the factor $(b/a)Z_{\mathrm{TE}}$, the wave impedance scaled by the aspect ratio exactly like the
+parallel plates of \cref{ch:static}, but with different constants: $2$, $\pi^2/8 = 1.234$ and $\pi/2 = 1.571$. Their
+ratio $Z_{pv}/Z_{pi} = 16/\pi^2 = 1.62$ does not depend on frequency or dimensions.
+
+\begin{example}[The three impedances of WR42 at \SI{20}{GHz}]\label{ex:pm-zwr42}
+  With $b/a = 0.4048$ and $Z_{\mathrm{TE}} = \SI{529.39}{\ohm}$: $Z_{pv} = \SI{428.55}{\ohm}$, $Z_{pi} =
+  \SI{264.35}{\ohm}$, $Z_{vi} = \SI{336.58}{\ohm}$. A \enquote{\SI{50}{\ohm}} statement about a waveguide is
+  meaningless until the definition is given: the largest and the smallest differ by $62\%$. None of the three is
+  more \enquote{right} than the others; the choice is a convention, and it must be stated. The S-parameters normalised to the mode's own power do
+  not depend on this choice; the impedance only matters when S-parameters are renormalised to a reference
+  impedance.
+\end{example}
+
+\subsection{Computing the current: one loop or many}
+
+The voltage is a line integral of $\Ev_t$ and is computed exactly for the discrete field, as described in
+\cref{sec:pm-norm}. The current is less simple. By Ampère's law it is the circulation of $\Hv$ around the conductor,
+and the obvious way to compute it is to integrate $\Hv_t$ along one closed loop, or, for the waveguide, along the wall.
+This works, but badly. The discrete $\Hv_t$ is only first-order accurate pointwise (it is a Whitney field rotated),
+and along a loop the errors average out only partially. \Cref{fig:pm-loop} shows the result for the coax: single loops
+at nine radii give relative errors scattered between $10^{-4}$ and a few percent, with no clear trend under refinement
+(the worst loops, close to the inner conductor where the field is strongest, are off by \SI{2}{\percent} to
+\SI{4}{\percent}). This is the situation of the surface-flux charge in \cref{ch:fem-static}: a pointwise derivative of
+the finite element solution, evaluated on a curve.
+
+The cure is also the same as in \cref{ch:fem-static}: replace the curve by an area. Let $w$ be the P1 function equal to
+$1$ at the nodes of the conductor and $0$ at all other nodes (on the other conductors, and in the interior beyond the
+first ring of triangles). Its level curves $\{w = s\}$, $0 < s < 1$, are closed loops around the conductor, filling the
+ring of triangles next to it (\cref{fig:pm-current}). For each loop, Ampère's law says that the circulation of $\Hv$
+equals the conductor current $I$ plus the displacement current through the area between the conductor and the loop,
+$\jj\omega\varepsilon_0\int\epsr E_z\,\dd A$ (a mode with $E_z\ne0$ has longitudinal displacement current). Average
+this identity over $s$ from $0$ to $1$. Two facts of calculus turn the average into area integrals. First, the
+\emph{coarea formula}: integrating a quantity along all level curves of $w$ and over $s$ is the same as integrating it
+over the area with weight $\abs{\gradt w}$; with the counter-clockwise unit tangent of the level curves, $\vec t =
+-\zh\times\gradt w/\abs{\gradt w}$ (since $w$ decreases outwards), the averaged circulation is $-\int\Hv_t\cdot
+(\zh\times\gradt w)\,\dd A$. Second, a point at which $w = w_0$ lies inside the loops with $s < w_0$, a fraction
+$w_0$ of them, so the averaged displacement term is $\jj\omega\varepsilon_0\int\epsr E_zw\,\dd A$. The current is
+\begin{equation}
+  I = -\int_\Omega\Hv_t\cdot(\zh\times\gradt w)\,\dd A - \jj\omega\varepsilon_0\int_\Omega\epsr E_z\,w\,\dd A .
+  \label{eq:pm-Iweighted}
+\end{equation}
+This weighted Ampère integral converges like the power, as $h^2$. For a TEM mode the connection with
+\cref{ch:fem-static} is exact: with $\Hv_t = \zh\times\Ev_t/\eta$ and $\Ev_t = -\gradt V$, the first term is
+$(1/\eta)\int\gradt V\cdot\gradt w\,\dd A$, which is $1/(\eta\varepsilon)$ times the reaction charge
+$\int\varepsilon\gradt V\cdot\gradt w$ of the conductor. Since $1/(\eta\varepsilon) = 1/\sqrt{\mu\varepsilon} = v$, the
+weighted current is exactly $I = vQ$, the charge per unit length moving at the speed of the wave, with $Q$ computed by
+the second-order reaction formula of \cref{ch:fem-static}. For the coax, $Z_{pi}$ computed this way equals $Z_{pv}$ to
+round-off on every mesh, and both converge to $Z_0$ (errors $7.6\times10^{-5}$, $9.6\times10^{-6}$,
+$1.6\times10^{-6}$).
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.38\linewidth}\centering
+    \begin{tikzpicture}[scale=1.25]
+      \fill[conductor] (0,0) circle (1.4);
+      \fill[dielectric] (0,0) circle (1.32);
+      \foreach \r in {0.377, 0.52, 0.66} \foreach \t in {0,15,...,345} \draw[sgray!60, very thin] (\t:\r) -- (\t+15:\r);
+      \foreach \t in {0,15,...,345} {\draw[sgray!60, very thin] (\t:0.377) -- (\t+7.5:0.52); \draw[sgray!60, very thin] (\t+15:0.377) -- (\t+7.5:0.52);}
+      \fill[sorange!35, even odd rule] (0,0) circle (0.52) (0,0) circle (0.377);
+      \foreach \s in {0.25,0.5,0.75} \draw[sorange!80!black, thin] (0,0) circle ({0.52-0.143*\s});
+      \fill[conductor] (0,0) circle (0.377);
+      \draw[sblue, thick, -{Stealth[length=1.5mm]}] (0,0) ++(30:0.95) arc (30:385:0.95);
+      \draw[sblue, thin] (20:0.95) -- (1.75,0.9) node[right, font=\scriptsize] {loop};
+      \draw[sorange!70!black, thin] (-30:0.45) -- (1.75,-0.9) node[right, font=\scriptsize] {$0<w<1$};
+      \node[font=\scriptsize] at (0,0) {$w=1$};
+    \end{tikzpicture}
+    \caption{Single loop and weight $w$.}
+    \label{fig:pm-current}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.58\linewidth}\centering
+    \begin{tikzpicture}
+      \begin{loglogaxis}[sifem, width=\linewidth, height=0.7\linewidth, xlabel={mesh size $h$ [\si{mm}]},
+          ylabel={relative error of $Z_{pi}$}, x dir=reverse, ymin=1e-6, ymax=0.1,
+          legend style={font=\scriptsize, at={(0.5,1.03)}, anchor=south}, legend columns=2, legend cell align=left, xtick={0.025,0.05,0.1},
+          xticklabels={0.025,0.05,0.1}]
+        \foreach \c in {l2,l3,l4,l5,l6,l7,l8,l9}
+          \addplot[only marks, mark=o, mark size=1.5pt, sred, forget plot] table[x=h, y expr=abs(\thisrow{\c})] {../figures/data/ch06_conv_coax.dat};
+        \addplot[only marks, mark=o, mark size=1.5pt, sred] table[x=h, y expr=abs(\thisrow{l1})] {../figures/data/ch06_conv_coax.dat};
+        \addlegendentry{single loops, 9 radii}
+        \addplot[sblue, thick, mark=*] table[x=h, y expr=abs(\thisrow{Zpiw})] {../figures/data/ch06_conv_coax.dat};
+        \addlegendentry{weighted current \eqref{eq:pm-Iweighted}}
+        \addplot[black, thin, domain=0.025:0.1] {7.6e-5*(x/0.1)^2};
+        \addlegendentry{slope 2}
+        \addplot[black, thin, dashed, domain=0.025:0.1] {2e-2*(x/0.1)};
+        \addlegendentry{slope 1}
+      \end{loglogaxis}
+    \end{tikzpicture}
+    \caption{Coax, $Z_{pi}$ against $Z_0$.}
+  \end{subfigure}
+  \caption{Two ways to compute the current of the coax TEM mode. (a) A single loop (blue) integrates $\Hv_t$ along a
+    curve; the weighted formula averages Ampère's law over all level curves of the P1 function $w$ (orange ring: the
+    triangles touching the inner conductor, where $0 < w < 1$). (b) Relative error of $Z_{pi} = 2P/\abs{I}^2$ on three
+    meshes: single loops at radii $a + k(b-a)/10$, $k = 1,\dots,9$ (circles) scatter between $10^{-4}$ and
+    $4\times10^{-2}$ without converging; the weighted current converges as $h^2$ (here, for the TEM mode, it is
+    the reaction charge of \cref{ch:fem-static} times $v$). Data: \code{book/scripts/ch06\_conv.py}.}
+  \label{fig:pm-loop}
+\end{figure}
+
+For the waveguide the code uses the same formula with $w = 1$ on the nodes of the bottom wall, which gives the
+longitudinal current of that wall. Its error on the four WR42 meshes is $1.7\times10^{-3}$, $4.3\times10^{-4}$,
+$1.1\times10^{-4}$, $2.7\times10^{-5}$: second order. The line integral of $\Hv_t$ along the wall, as a commercial
+solver would compute it, also converges at second order on these structured meshes (errors $5.1\times10^{-3}$ down
+to $8.0\times10^{-5}$, three times larger); we report it but do not rely on it, since the coax shows that a line
+integral of the discrete magnetic field has no such guarantee in general.
+
+\begin{insummary}
+$Z_{pv} = \abs{V}^2/(2P^*)$, $Z_{pi} = 2P/\abs{I}^2$, $Z_{vi} = \sqrt{Z_{pv}Z_{pi}}$. They agree for TEM ($= V/I = Z_0$)
+and differ for TE$_{10}$: $2$, $\pi^2/8$ and $\pi/2$ times $(b/a)Z_{\mathrm{TE}}$, that is 429, 264 and \SI{337}{\ohm}
+for WR42 at \SI{20}{GHz}. The current is computed as Ampère's law averaged over the level curves of a P1 weight, an
+area integral that converges as $h^2$ (for TEM it is $v$ times the reaction charge); a single loop does not converge
+reliably.
+\end{insummary}
+
+%======================================================================================================================
+\section{Symmetry planes and the impedance multiplier}
+\label{sec:pm-sym}
+
+\subsection{Which wall replaces the missing half}
+
+Many devices are symmetric, and a model can be halved by cutting it along the plane of symmetry. The combiner of
+Chapter~8 is cut at mid-height. The cut becomes a boundary, and we must decide what condition to impose there so that
+the half model behaves as if the other half were present. The answer depends on how the field behaves under the mirror
+reflection.
+
+Consider a mirror plane and a field that is symmetric with respect to it, in the sense that the field in one half is
+the mirror image of the field in the other. A vector component \emph{normal} to the plane changes sign under the
+reflection; a component \emph{tangential} to it does not. So on the plane itself, a mirror-symmetric electric field
+must have zero normal component, if its pattern is \enquote{even} (the tangential part is reproduced), or zero tangential
+component, if its pattern is \enquote{odd}. For the magnetic field, a pseudo-vector, the roles are exchanged. In practice
+we look at the field and apply two rules:
+\begin{itemize}
+  \item if $\Ev$ is \emph{normal} to the plane, the tangential $\Ev$ vanishes there: the plane is a \emph{perfect
+    electric} wall, PEC, $\nv\times\Ev = 0$;
+  \item if $\Ev$ is \emph{tangential} to the plane, the tangential $\Hv$ vanishes there: the plane is a \emph{perfect
+    magnetic} wall, PMC, $\nv\times\Hv = 0$.
+\end{itemize}
+For TE$_{10}$ (\cref{fig:pm-sym}), the field is vertical. The horizontal mid-plane $y = b/2$ is crossed normally by
+$\Ev$: it is a PEC plane. The vertical mid-plane $x = a/2$ contains $\Ev$: it is a PMC plane. We can check the second
+directly with \cref{eq:pm-te10H}: on $x = a/2$ the tangential components of $\Hv$ are $H_y = 0$ and $H_z\propto
+\cos(\pi/2) = 0$. In the mode solver a PEC cut removes the unknowns on the cut, like any metal wall; a PMC cut is a
+natural boundary condition, so nothing is done at all (\cref{sec:pm-vector}).
+
+Choosing the wrong wall gives a different guide. With a PMC wall at mid-height, the half guide (height $b/2$, PEC below,
+PMC above) has the field pattern of a guide of height $b$ with an odd field, whose lowest cut-off is $c_0/(2b) =
+\SI{34.7}{GHz}$: at \SI{20}{GHz} the mode solver finds no travelling mode at all, which check 5 records.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=0.37]
+    \begin{scope}
+      \fill[conductor] (-0.4,-0.4) rectangle (11.068,4.718);
+      \fill[white] (0,0) rectangle (10.668,4.318);
+      \foreach \i in {1,...,9} {\pgfmathsetmacro{\x}{10.668*\i/10}\pgfmathsetmacro{\s}{sin(18*\i)}
+        \draw[sblue, -{Stealth[length=1mm]}] (\x,{2.159-1.8*\s}) -- (\x,{2.159+1.8*\s});}
+      \draw[sred, very thick, dashed] (-0.4,2.159) -- (11.068,2.159);
+      \draw[sgreen!70!black, very thick, dashed] (5.334,-0.4) -- (5.334,4.718);
+      \node[font=\scriptsize] at (5.334,-1.2) {full guide};
+    \end{scope}
+    \begin{scope}[shift={(15.5,0)}]
+      \fill[conductor] (-0.4,-0.4) rectangle (11.068,2.159);
+      \fill[white] (0,0) rectangle (10.668,2.159);
+      \draw[sred, line width=1.6pt] (0,2.159) -- (10.668,2.159);
+      \foreach \i in {1,...,9} {\pgfmathsetmacro{\x}{10.668*\i/10}\pgfmathsetmacro{\s}{sin(18*\i)}
+        \draw[sblue, -{Stealth[length=1mm]}] (\x,{2.159-1.8*\s}) -- (\x,2.159);}
+      \draw[sorange, thick, -{Stealth[length=1.2mm]}] (5.534,0.05) -- (5.534,2.11);
+      \node[font=\scriptsize, align=center] at (5.334,-1.4) {half height: PEC cut\\ $V/2$, $I$, $P/2$: multiplier $2$};
+    \end{scope}
+    \begin{scope}[shift={(31,0)}]
+      \fill[conductor] (-0.4,-0.4) rectangle (5.334,4.718);
+      \fill[white] (0,0) rectangle (5.334,4.318);
+      \draw[sgreen!70!black, line width=1.6pt, dashed] (5.334,-0.4) -- (5.334,4.718);
+      \foreach \i in {1,...,4} {\pgfmathsetmacro{\x}{10.668*\i/10}\pgfmathsetmacro{\s}{sin(18*\i)}
+        \draw[sblue, -{Stealth[length=1mm]}] (\x,{2.159-1.8*\s}) -- (\x,{2.159+1.8*\s});}
+      \draw[sorange, thick, -{Stealth[length=1.2mm]}] (5.15,0.05) -- (5.15,4.268);
+      \node[font=\scriptsize, align=center] at (2.667,-1.4) {half width: PMC cut\\ $V$, $I/2$, $P/2$: multiplier $\tfrac12$};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Symmetry planes of the TE$_{10}$ mode. Left: the field is normal to the horizontal mid-plane (red
+    dashed, a PEC plane) and tangential to the vertical one (green dashed, a PMC plane). Middle: the half-height model, closed by a PEC wall; the
+    integration line (orange) spans half the height. Right: the half-width model, closed by a PMC wall; the line lies
+    on the PMC wall and keeps its full length, but only half of the broad-wall current is in the model.}
+  \label{fig:pm-sym}
+\end{figure}
+
+\subsection{The impedance multiplier}
+
+A half model carries half the power of the full device for the same field. Its port impedances, computed from its own
+$P$, $V$ and $I$, therefore differ from those of the full device, and a correction factor, the \emph{impedance
+multiplier}, restores them. Let us compute it for the two cuts of TE$_{10}$, with $P$, $V$, $I$ the quantities of the
+full guide for the same field.
+
+\emph{Half height, PEC cut.} The integration line runs from the bottom wall to the cut: it collects $V/2$. The bottom
+broad wall is entirely in the model: the current is $I$. The power is $P/2$. So
+\[
+  Z_{pv}^{\text{half}} = \frac{(V/2)^2}{2\cdot P/2} = \frac12Z_{pv}, \qquad Z_{pi}^{\text{half}} = \frac{2\cdot P/2}{I^2} = \frac12Z_{pi} ,
+\]
+and $Z_{vi}^{\text{half}} = \tfrac12Z_{vi}$ as well. The multiplier is $2$.
+
+\emph{Half width, PMC cut.} The line, on the PMC wall, keeps its full length: $V$. Only half of the bottom wall is in
+the model: $I/2$. The power is $P/2$. So
+\[
+  Z_{pv}^{\text{half}} = \frac{V^2}{2\cdot P/2} = 2Z_{pv}, \qquad Z_{pi}^{\text{half}} = \frac{2\cdot P/2}{(I/2)^2} = 2Z_{pi} ,
+\]
+and the multiplier is $\tfrac12$. In both cases all three impedances scale by the same factor, so the code applies
+one multiplier to all of them (\code{impedances(\dots, multiplier=m)}). For WR42 at \SI{20}{GHz}, the half-height model
+has $Z_{pv} = \SI{214.3}{\ohm}$ and the half-width model \SI{857.1}{\ohm}, both restored to \SI{428.55}{\ohm} by
+their multipliers. The propagation constant is unchanged by either cut.
+
+There is a second consequence of the halved power: one watt in a half-model port stands for two watts in the full
+device. The S-parameters, ratios of amplitudes, are unaffected.
+
+\begin{insummary}
+A symmetry plane that $\Ev$ crosses normally is a PEC wall; one that contains $\Ev$ is a PMC wall (natural, nothing to
+impose). For TE$_{10}$: half height (PEC) halves $V$ and $P$, multiplier $2$; half width (PMC) halves $I$ and $P$,
+multiplier $\tfrac12$. The wrong wall gives a different guide (no TE$_{10}$ at all for a PMC at mid-height).
+\end{insummary}
+
+%======================================================================================================================
+\section{The low-frequency breakdown}
+\label{sec:pm-lowf}
+
+\subsection{What we observe}
+
+Signal integrity needs results from a few megahertz (or DC) up to tens of gigahertz. A coax carries its TEM mode at
+every frequency, and we showed in \cref{sec:pm-solve} that the discrete TEM mode is exact in exact arithmetic:
+$\beta = k_0\sqrt{\epsr}$ on any mesh, at any frequency. The difference between the computed $\beta$ and this value
+therefore measures nothing but the round-off of the computation. \Cref{fig:pm-lowf} shows it for the PTFE coax on
+three meshes, from \SI{1}{kHz} to \SI{20}{GHz}. Above \SI{100}{MHz} it is below $10^{-9}$. Below, it grows steadily as
+the frequency falls, roughly as $f^{-2}$ (least-squares slopes $-2.1$, $-2.2$ and $-2.4$ on the three meshes), reaches
+$10^{-3}$ near \SI{100}{kHz}, and below a few tens of kilohertz the solver returns no mode at all. The finer the mesh,
+the earlier it fails: the mode is lost below \SI{10}{kHz} with $h = \SI{0.1}{mm}$, below \SI{30}{kHz} with
+\SI{0.05}{mm} and below \SI{60}{kHz} with \SI{0.025}{mm}. This is the \emph{low-frequency breakdown} of the curl--curl
+formulation, a classical difficulty of every full-wave finite element solver.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[sifem, width=0.8\linewidth, height=0.5\linewidth, xlabel={frequency $f$ [\si{Hz}]},
+        ylabel={$\abs{\beta_h/(k_0\sqrt{\epsr}) - 1}$}, xmin=1e3, xmax=3e10, ymin=1e-16, ymax=1,
+        legend pos=north east, legend cell align=left, unbounded coords=jump, ytickten={-16,-12,-8,-4,0}]
+      \addplot[sblue, thick, mark=*, mark size=1.2pt] table[x=f, y=e100] {../figures/data/ch06_lowfreq.dat};
+      \addlegendentry{$h = \SI{0.1}{mm}$}
+      \addplot[sred, thick, mark=square*, mark size=1.2pt] table[x=f, y=e050] {../figures/data/ch06_lowfreq.dat};
+      \addlegendentry{$h = \SI{0.05}{mm}$}
+      \addplot[sgreen, thick, mark=triangle*, mark size=1.5pt] table[x=f, y=e025] {../figures/data/ch06_lowfreq.dat};
+      \addlegendentry{$h = \SI{0.025}{mm}$}
+      \addplot[black, thin, domain=1e4:3e10] {2.4e-5*(x/1e6)^(-2)};
+      \addlegendentry{slope $-2$}
+      \addplot[sgray, densely dotted] coordinates {(1e3,1e-3) (3e10,1e-3)};
+      \fill[sgreen, opacity=0.08] (axis cs:1e9,1e-16) rectangle (axis cs:2e10,1);
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Low-frequency breakdown of the mode solver: relative error of the TEM propagation constant of the PTFE
+    coax, whose exact discrete value is $k_0\sqrt{\epsr}$ on every mesh, so that only round-off is measured. The error
+    grows roughly as $f^{-2}$ when the frequency falls; points are missing where no mode is found. Finer meshes break
+    down at higher frequencies. Shaded: the band \SIrange{1}{20}{GHz} tested by check 5. Data:
+    \code{book/scripts/ch06\_lowfreq.py}.}
+  \label{fig:pm-lowf}
+\end{figure}
+
+\subsection{Why it happens}
+
+Look at the edge block of the shifted matrix that the solver factorises, $\Mat A - \sigma\Mat B$. With $\sigma\approx
+k_0^2\epsr$ it is $\Mat K - k_0^2\epsr\Mat T + \sigma\Mat T$: the curl--curl matrix $\Mat K$ plus terms
+proportional to $k_0^2$. By the de Rham property of \cref{sec:pm-edge}, $\Mat K$ has a large null space, the discrete
+gradients, together with the TEM field. On that subspace the curl--curl part contributes nothing and the matrix
+is only the $k_0^2$ terms; on its complement it is dominated by $\Mat K$. The ratio of the two scales is of order
+$(k_0h)^2$, and the script \code{book/scripts/ch06\_lowfreq\_scaling.py} prints it for the $h = \SI{0.05}{mm}$ coax:
+the largest entry of $\sigma\Mat T$ is $2\times10^{-13}$ times the largest entry of $\Mat K$ at \SI{1}{MHz}, and the
+ratio falls exactly as $f^2$.
+
+The sparse LU factorisation works in double precision, with a relative round-off of about $10^{-16}$ \emph{of the
+largest entries} it combines. Those are the curl--curl entries. Measured against the $k_0^2$ terms that alone
+determine the field on the gradient subspace, this round-off is amplified by the scale ratio: a relative error of
+order $10^{-16}/(k_0h)^2$. The TEM mode lives entirely in the gradient-like part of the space (its transverse field is
+$-\gradt V$), so its eigenvalue receives exactly this error. Two predictions follow, and both are observed: the error
+grows as $f^{-2}$, and it grows as the mesh is refined (smaller $h$, so smaller $(k_0h)^2$). The estimate
+$10^{-16}$ divided by the scale ratio gives $5\times10^{-4}$ at \SI{1}{MHz}; the observed $2.4\times10^{-5}$ is smaller,
+as expected for a worst-case bound, but follows the same law. Below some frequency the $k_0^2$ terms are lost
+altogether, the matrix is numerically singular on the gradient space, and the eigensolver returns only spurious
+vectors, which the code rejects.
+
+An earlier version of the module docstring blamed the zero $\phi$ block of $\Mat A$: as $\sigma\to0$, $\Mat A -
+\sigma\Mat B$ tends to $\Mat A$, which is singular in the $\phi$ unknowns. An independent review of the code tested this
+explanation by rescaling the $\phi$ unknowns by $1/\sqrt\sigma$, a similarity transformation that leaves the
+eigenvalues unchanged and removes the small scale from the $\phi$ block. The rescaling does not help: the errors with
+and without it agree (for instance $2.3\times10^{-5}$ and $2.4\times10^{-5}$ at \SI{1}{MHz}, $3.3\times10^{-3}$ for
+both at \SI{100}{kHz}; \code{ch06\_lowfreq\_scaling.py} repeats the test). The cause is the gradient null space of the
+curl--curl block, not the $\phi$ block. The docstring of \code{portmodes} still carries the earlier explanation in its
+section~3 at the time of writing; this chapter gives the corrected one.
+
+\subsection{What can be done}
+
+The standard remedies all separate the gradient part of the field explicitly, so that it is no longer determined by
+terms of size $k_0^2$ next to terms of size one. A \emph{tree--cotree gauge} removes the gradient unknowns by choosing
+a spanning tree of mesh edges; potential formulations ($\Av$--$\phi$) write the field as $-\jj\omega\Av - \grad V$
+and solve for $V$ with its own, well-scaled equation \parencite{DyczijEdlinger1998}. For port modes there is a simpler
+pragmatic remedy: below a few megahertz every line is quasi-TEM, and the electrostatic solver of
+\cref{ch:fem-static} gives the mode directly, with no breakdown. Neither is implemented in si-fem; on the meshes used
+here the mode solver is accurate to better than $10^{-4}$ from about \SI{1}{MHz} upwards, which covers the band
+of the checks with a large margin. The 3D curl--curl solver of \cref{ch:fem3d} has the same breakdown, for the same
+reason.
+
+\begin{insummary}
+At low frequency the curl--curl block is dominated by $\Mat K$, whose null space (the discrete gradients) is controlled
+only by terms of relative size $(k_0h)^2$. Round-off of size $10^{-16}$ relative to $\Mat K$ is amplified by
+$1/(k_0h)^2$: the error grows as $f^{-2}$ and with mesh refinement. For the coax the mode is accurate to $10^{-4}$
+above about \SI{1}{MHz} and lost below tens of kilohertz. The cure is a gauge or a potential formulation, or the
+electrostatic solver for quasi-TEM ports.
+\end{insummary}
+
+%======================================================================================================================
+\section{What the 3D solver takes from a port}
+\label{sec:pm-to3d}
+
+\Cref{ch:fem3d} closes the 3D model with the modes of this chapter. Here we list what it needs and why, as a preview.
+
+\emph{The port mesh.} The 3D solver builds a port mesh from the triangles of the 3D boundary face, in local
+coordinates of an orthonormal frame whose $\zh$ points \emph{into} the device, so that the incident wave travels along
+$+z$. Each node of the port mesh is a node of the 3D mesh, so every port edge is also a 3D edge. The 2D edge unknown
+is the line integral of $\Ev_t$ along the edge, from its lower-numbered to its higher-numbered node. The 3D Nédélec
+unknown of the same edge is the same line integral with the same orientation: the 3D code stores the nodes of every
+tetrahedron and of every port triangle in increasing global order (the \enquote{sorted-vertex} convention), so a local
+edge always runs from the smaller to the larger global node number, and the port mesh numbers its nodes in the same
+increasing order. The 2D and 3D unknowns of a port edge are therefore identical, with sign $+1$ and no sign bookkeeping.
+(The tangential trace of a 3D Whitney function on a face is the 2D Whitney function of the same edge.)
+
+\emph{The port field.} On the face, with one mode, $\Ev_t = (a+b)\vec e$ and $\Hv_t = (a-b)\vec h$, where $a$ is the
+incident amplitude. The 3D field determines the total amplitude $c = a + b$ by the projection
+\eqref{eq:pm-amplitude}, $c = (\vec u\cdot\vec x)/N$, with $\vec x$ the 3D unknowns on the port edges. So the
+reflected amplitude is $b = c - a$, and the magnetic field on the face is $\Hv_t = (2a - c)\vec h$, a known
+function of the unknowns.
+
+\emph{The port term.} The 3D weak form contains a boundary integral of the tangential magnetic field over the face.
+Substituting $\Hv_t = (2a - c)\vec h$ with $c = (\vec u\cdot\vec x)/N$ turns it into two pieces: a term that depends on
+the unknowns, which \cref{ch:fem3d} shows to be the symmetric rank-one block $(\jj\omega\mu_0/N)\,\vec u\vec u^\T$ on
+the port edges, and a known term proportional to $a\,\vec u$ on the right-hand side, which injects the incident wave.
+After the solve, the S-parameters are read by the same projection: $S_{pp} = c_p/a - 1$ at the driven port and $S_{qp}
+= c_q/a$ at the others. With the one-watt normalisation these are power-wave S-parameters referenced to each mode's
+own power.
+
+The interface between the two solvers is therefore small: for each port mode, $\beta$, the vector $\vec u$
+(\code{u\_vector}), the norm $N$ (\code{cross\_norm}), the edge numbering of the port mesh, and, for field maps,
+$\Ev_t$ and $\Hv_t$ at given points. The orthogonality of \cref{sec:pm-orth} is what allows several modes on one port:
+each gets its own rank-one block, and they do not interfere.
+
+\begin{insummary}
+The 3D solver needs, per port mode, $\beta$, $\vec u$ with $u_k = \int(\vec N_k\times\vec h)\cdot\zh$, and $N$; the
+port edges are shared with the 3D mesh. The port contributes a rank-one block $(\jj\omega\mu_0/N)\vec u\vec u^\T$ and a
+right-hand side $\propto a\vec u$; S-parameters are projections $(\vec u\cdot\vec x)/N$.
+\end{insummary}
+
+%======================================================================================================================
+\section{Verification}
+\label{sec:pm-verification}
+
+Check 5 (\code{checks/check\_05\_port\_modes.py}) compares the mode solver with every exact reference of this
+chapter. It has 36 sub-checks. After an independent review, each is labelled either \emph{independent}, when it is
+compared with an exact or closed-form value that the code cannot reproduce by construction, or \emph{consistency},
+when the code or the discretisation makes it hold exactly, so that it guards against a broken formula but cannot
+measure accuracy. There are 21 independent and 15 consistency sub-checks; all pass. The targets (relative error below
+$10^{-3}$, observed order at least $1.8$) were fixed before the first run. The observed errors are far below the
+$10^{-3}$ target, which is loose on purpose; the convergence orders are the stronger tests.
+
+\subsection{The rectangular waveguide}
+
+\Cref{tab:pm-check5a} lists the WR42 sub-checks, on structured meshes with $n = 20, 40, 80, 160$ cells across the
+width (up to \num{31425} edges), and \cref{fig:pm-conv} shows the convergence. All eigenvalue-based quantities
+converge at order $2.00$, the field at order $1.00$, as predicted in \cref{sec:pm-solve}. The cut-off of TE$_{01}$ is
+the least accurate ($3.3\times10^{-5}$), because its field varies across the short side $b$, resolved by fewer cells.
+An unstructured Gmsh mesh with $h = a/80$ gives $k_c$ of TE$_{10}$ to $7.9\times10^{-7}$, which shows that nothing
+depends on the regular grid. The half-height model (a different mesh, with a PEC wall at $y = b/2$ and multiplier
+$2$) is an independent test of the symmetry rules; the half-width model happens to have its PMC cut on a mirror plane of
+the structured mesh and reproduces the full-guide numbers to the last digit, so it is labelled a consistency check.
+
+\begin{table}[t]
+  \centering
+  \caption{Check 5, WR42 at \SI{20}{GHz} (finest mesh $n = 160$ unless stated). I: independent; C: consistency.
+    Orders are those of successive mesh pairs, from \code{RESULTS.md} and the check output.}
+  \label{tab:pm-check5a}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.16\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.17\linewidth}@{}}
+    \toprule
+    Sub-check & Quantity and reference & Rel.\ error & Orders\\
+    \midrule
+    05.1, 05.2 (I) & TE$_{10}$ $k_c$ and $\beta$; $\pi/a$, \cref{eq:pm-te-beta} & $5.3\times10^{-6}$, $5.2\times10^{-6}$ & 2.00, 2.00, 2.07\\
+    05.3, 05.4 (I) & TE$_{20}$, TE$_{01}$ $k_c$; \cref{eq:pm-kc} & $2.1\times10^{-5}$, $3.3\times10^{-5}$ & 2.00, 2.00, 2.07; 2.00, 2.00, 1.98\\
+    05.5 (C) & $\int\abs{\Ev_t}^2/(2P)$; $Z_{\mathrm{TE}}$ & $5.2\times10^{-6}$ & (equals 05.2)\\
+    05.6 (I) & $Z_{pv}$; \cref{eq:pm-Zte10} & $5.7\times10^{-6}$ & 2.00, 2.00, 1.80\\
+    05.7 (I) & $Z_{pi}$, weighted current; \cref{eq:pm-Zte10} & $2.7\times10^{-5}$ & 2.00, 2.00, 2.01\\
+    05.8 (I) & $Z_{vi}$; \cref{eq:pm-Zte10} & $1.6\times10^{-5}$ & \\
+    05.9 (I) & TE$_{10}$ $k_c$, unstructured mesh; $\pi/a$ & $7.9\times10^{-7}$ & \\
+    05.10--12 (I) & half height (PEC cut): $\beta$, $2Z_{pv}$, $2Z_{pi}$ & $5.4$, $4.9$, $27\times10^{-6}$ & \\
+    05.13--15 (C) & half width (PMC cut): $\beta$, $\tfrac12Z_{pv}$, $\tfrac12Z_{pi}$ & as 05.2, 05.6, 05.7 & \\
+    05.22--25 (C) & $\Real P = 1$, $N = 2$, $c(\vec e) = 1$, $V$ real positive; imposed & $\le2\times10^{-15}$ & \\
+    05.26 (I) & $L^2$ error of $\Ev_t$; $E_0\sin(\pi x/a)$ & $5.7\times10^{-3}$ & 1.00, 1.00, 1.01\\
+    05.35 (I) & $\abs{\int\vec e_1\times\vec h_2}/\abs{N_1}$ at \SI{30}{GHz}; $0$ & $8.5\times10^{-17}$ & \\
+    05.36 (C) & amplitudes of $0.3\vec e_1 + (0.7-0.2\jj)\vec e_2$ & $5.8\times10^{-17}$ & \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[sifem, width=0.72\linewidth, height=0.55\linewidth, xlabel={mesh size $h$ [\si{mm}]},
+        ylabel={relative error}, x dir=reverse, ymin=1e-6, ymax=0.1, legend pos=outer north east,
+        xtick={0.0667,0.1334,0.2667,0.5334}, xticklabels={0.067,0.13,0.27,0.53},
+        legend style={font=\scriptsize}, legend cell align=left]
+      \addplot[sgray, thick, mark=diamond*] table[x=h, y=L2] {../figures/data/ch06_conv_wr42.dat};
+      \addlegendentry{$\Ev_t$, $L^2$ norm}
+      \addplot[sorange, thick, mark=triangle*, mark size=2pt] table[x=h, y expr=abs(\thisrow{Zpiline})] {../figures/data/ch06_conv_wr42.dat};
+      \addlegendentry{$Z_{pi}$, line current}
+      \addplot[sred, thick, mark=square*] table[x=h, y=Zpi] {../figures/data/ch06_conv_wr42.dat};
+      \addlegendentry{$Z_{pi}$, weighted current}
+      \addplot[sgreen, thick, mark=triangle*, mark options={rotate=180}, mark size=2pt] table[x=h, y expr=abs(\thisrow{kc01})] {../figures/data/ch06_conv_wr42.dat};
+      \addlegendentry{$k_c$ TE$_{01}$}
+      \addplot[sblue, thick, mark=*] table[x=h, y expr=abs(\thisrow{kc10})] {../figures/data/ch06_conv_wr42.dat};
+      \addlegendentry{$k_c$ TE$_{10}$}
+      \addplot[black, thick, dashed, mark=o] table[x=h, y=Zpv] {../figures/data/ch06_conv_wr42.dat};
+      \addlegendentry{$Z_{pv}$}
+      \addplot[black, thin, domain=0.0667:0.5334] {3.5e-4*(x/0.5334)^2};
+      \addlegendentry{slope 2}
+      \addplot[black, thin, densely dotted, domain=0.0667:0.5334] {4.6e-2*(x/0.5334)};
+      \addlegendentry{slope 1}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Check 5: convergence for WR42 at \SI{20}{GHz} under uniform refinement, $h = a/n$, $n = 20$ to $160$. Cut-off
+    wavenumbers and impedances converge as $h^2$, the field itself as $h$. The weighted-current $Z_{pi}$ is three
+    times more accurate than the line integral along the wall. Data: \code{book/scripts/ch06\_conv.py}, the same
+    computation as \code{check\_05\_port\_modes.py}.}
+  \label{fig:pm-conv}
+\end{figure}
+
+\subsection{The coax}
+
+On three Gmsh annulus meshes ($h = 0.1$, $0.05$, \SI{0.025}{mm}, up to \num{49639} edges), $Z_{pv}$ converges to the
+exact $Z_0 = \SI{51.8334}{\ohm}$ with errors $7.6\times10^{-5}$, $9.6\times10^{-6}$, $1.6\times10^{-6}$ (sub-check
+05.17, independent; observed orders $3.0$ and $2.6$, faster than $h^2$ because the polygon error of the circles and
+the finite element error partly cancel, as for the capacitance in \cref{ch:fem-static}). The other coax sub-checks are
+consistency checks: $\beta$ is exact on every mesh (05.16, 05.20), $Z_{pi}$ and $Z_{vi}$ equal $Z_{pv}$ because the
+weighted current is the discrete charge times $v$ (05.18, 05.19), and $Z_{pv}$ does not change with frequency on a fixed
+mesh (05.21). The low-frequency sweep of \cref{sec:pm-lowf} is reported by the check for information; it is not a
+pass/fail criterion.
+
+\subsection{The stronger sub-checks: loss, layering, orthogonality}
+
+The independent review found that the first version of check 5 had only about ten independent sub-checks, and that
+none of them tested a lossy or an inhomogeneous guide. Ten sub-checks were added, with targets fixed before the first
+run (\cref{tab:pm-check5b}). The lossy TE$_{10}$ reproduces the complex $\beta$ of \cref{ex:pm-lossy} at order $2.02$;
+the attenuation alone, which is only $6\times10^{-3}$ of $\beta$ and would be invisible in the error of $\beta$, is
+checked separately; and the sign test (05.30) would fail if the loss term of the matrices had the wrong sign. The lossy
+coax tests a complex impedance. The slab-loaded guide is the only test of an interface between two dielectrics: its
+LSM$_{10}$ propagation constant converges to the root of \cref{eq:pm-lsmdisp} with error $1.3\times10^{-6}$ on a
+$176\times72$ mesh, at an observed order of $1.87$. Finally, the orthogonality of TE$_{10}$ and TE$_{20}$ at \SI{30}{GHz}
+(05.35) holds to $8.5\times10^{-17}$, which, as shown in \cref{sec:pm-orth}, tests the consistency of $\Hv_t$,
+$\vec u$ and the quadrature with the assembled matrices.
+
+\begin{table}[t]
+  \centering
+  \caption{Check 5, the sub-checks added after the independent review (finest mesh). I: independent; C: consistency.}
+  \label{tab:pm-check5b}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.13\linewidth}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{0.3\linewidth}l@{}}
+    \toprule
+    Sub-check & Quantity & Reference & Observed\\
+    \midrule
+    05.27 (I) & lossy WR42 TE$_{10}$, complex $\beta$ & \cref{eq:pm-lossyte}, $547.572 - 3.530\jj$ & $1.5\times10^{-6}$\\
+    05.28 (I) & its observed order, $n = 20$--$160$ & $2$ & $2.02$\\
+    05.29 (I) & attenuation $\alpha = -\Imag\beta$ & \SI{3.5296}{Np/m} & $1.5\times10^{-6}$\\
+    05.30 (I) & $\Imag\beta < 0$ and $\Real\beta > 0$ on all meshes & sign of the loss & pass\\
+    05.31 (I) & lossy coax, complex $Z_{pv}$ & $51.826 + 0.518\jj$ \si{\ohm} & $1.6\times10^{-6}$\\
+    05.32 (C) & $\arg Z_{pv}$ & $0.0099987$ rad & $2\times10^{-15}$ rad\\
+    05.33 (I) & slab-loaded WR42, LSM$_{10}$ $\beta$ & root of \eqref{eq:pm-lsmdisp}, \SI{432.926}{rad/m} & $1.3\times10^{-6}$\\
+    05.34 (I) & its observed order, four meshes & $2$ & $1.87$\\
+    05.35 (I) & unconjugated orthogonality TE$_{10}$/TE$_{20}$ & $0$ & $8.5\times10^{-17}$\\
+    05.36 (C) & amplitudes of a mixed field & exact & $5.8\times10^{-17}$\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{What is not verified}
+
+Three limits deserve to be stated. No sub-check tests a guide with a curved interface between dielectrics, or an open
+guide such as a microstrip, against an exact reference; the microstrip port of \cref{ch:fem3d} is checked only
+indirectly, through the 3D S-parameters. The observed order of the LSM$_{10}$ error ($1.87$) is a least-squares slope
+over four meshes, just above the $1.8$ target; we did not investigate whether it reaches $2$ on finer meshes. And the
+low-frequency breakdown is documented, not fixed.
+
+\begin{insummary}
+Check 5: 36 sub-checks, 21 independent and 15 consistency, all pass. Eigenvalues and impedances converge as $h^2$
+(worst error $3.3\times10^{-5}$ for TE$_{01}$), the field as $h$; the lossy TE$_{10}$, the lossy coax and the
+slab-loaded LSM$_{10}$ agree with exact references to about $10^{-6}$; discrete modes are orthogonal to $10^{-16}$.
+Not verified: open guides and curved dielectric interfaces against an exact reference.
+\end{insummary}
+
+%======================================================================================================================
+\section{A map of the code}
+\label{sec:pm-code}
+
+The module \code{sifem/portmodes.py} implements this chapter (\cref{tab:pm-code}). Its assembly (Whitney element
+matrices, edge numbering, shift-invert solve) is adapted from the author's own photonic mode solver
+(\code{helmholtz-waveguide/fem\_mode\_solver.py}), which used the convention $\ee^{-\mathrm{i}\omega t}$; replacing
+$\mathrm{i}$ by $-\jj$ gives the same eigenproblem in $\beta^2$, and the derivation was redone in the engineering
+convention. The perfectly matched layer of that code was removed, and $\mu_{\mathrm r}$, PEC/PMC segments, SI units,
+the fields, the normalisation, the integration lines and the impedances were added.
+
+\begin{table}[!htb]
+  \centering
+  \caption{Where each step lives in \code{sifem/portmodes.py}. All public functions use SI units.}
+  \label{tab:pm-code}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.38\linewidth}X@{}}
+    \toprule
+    Function & Role\\
+    \midrule
+    \code{rect\_mesh}, \code{rectangle\_mesh\_gmsh}, \code{annulus\_mesh} & structured and Gmsh meshes of a rectangle
+      and of a coax annulus (nodes on both circles)\\
+    \code{PortMesh(nodes, tris, eps\_r, mu\_r, pmc, pec)} & materials per triangle (complex allowed), edge numbering
+      (lower to higher node), PEC edges and nodes removed, PMC boundary segments kept free\\
+    \code{\_assemble} & the pencil $\Mat A$, $\Mat B$ of \cref{eq:pm-gep}, exact element integrals, lengths scaled by
+      the section size\\
+    \code{solve\_modes(mesh, freq, n\_modes, n\_eff, beta2, vline)} & shift-invert ARPACK; trivial $\beta^2 = 0$
+      vectors and (lossless) complex eigenvalues discarded; root with $\Imag\beta\le0$; normalised modes\\
+    \code{PortMode.E\_t}, \code{E\_z}, \code{H\_t}, \code{H\_z}, \code{fields\_at} & fields from the eigenvector,
+      \cref{eq:pm-Ht}\\
+    \code{complex\_power}, \code{cross\_norm} & $P$ \eqref{eq:pm-P} and $N$ \eqref{eq:pm-N}, exact (edge-midpoint rule)\\
+    \code{voltage}, \code{current}, \code{current\_weighted} & line integrals (exact on the discrete field) and the
+      weighted Ampère current \eqref{eq:pm-Iweighted}; \code{PortMesh.conductor\_weight} builds $w$\\
+    \code{normalize} & $\Real P = \SI{1}{W}$ (or $\abs{N} = 2$), phase from the integration line\\
+    \code{impedances(\dots, multiplier)} & $Z_{pv}$, $Z_{pi}$, $Z_{vi}$ \eqref{eq:pm-Zdefs}, times the multiplier\\
+    \code{u\_vector}, \code{amplitude} & $\vec u$ and $c = (\vec u\cdot\vec x)/N$ for the 3D port term\\
+    \code{checks/check\_05\_port\_modes.py} & check 5 (\cref{sec:pm-verification})\\
+    \code{book/scripts/ch06\_*.py} & data of the figures of this chapter\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+A complete port computation takes a few lines. The call below computes the TE$_{10}$ mode of WR42 at \SI{20}{GHz} on a
+structured mesh, fixes its sign with the centre line, and returns its three impedances with the current of the bottom
+wall:
+\begin{center}
+\begin{minipage}{0.92\linewidth}
+\small
+\begin{verbatim}
+a, b = 10.668e-3, 4.318e-3
+mesh = PortMesh(*rect_mesh(np.linspace(0, a, 81), np.linspace(0, b, 33)))
+mode = solve_modes(mesh, 20e9, 1, vline=((a/2, 0), (a/2, b)))[0]
+Z = mode.impedances(iweight=mesh.conductor_weight(lambda p: p[:, 1] < 1e-9))
+print(mode.beta, Z["Z_pv"], Z["Z_pi"], Z["Z_vi"])
+\end{verbatim}
+\end{minipage}
+\end{center}
+
+\begin{insummary}
+\code{PortMesh} describes the section, \code{solve\_modes} assembles and solves the Lee--Sun--Cendes pencil, and
+\code{PortMode} turns an eigenvector into fields, power, voltage, current, impedances and the vector $\vec u$ that
+the 3D solver needs. The assembly is adapted from the author's photonic mode solver.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item A waveport is the face of an imagined semi-infinite uniform guide; on it the field is $(a+b)\vec e$,
+    $(a-b)\vec h$, with the mode $(\vec e,\vec h,\beta)$ from a 2D eigenproblem.
+  \item By hand: TE$_{10}$ has $E_y = E_0\sin(\pi x/a)$, $\beta^2 = k_0^2 - (\pi/a)^2$, $Z_{\mathrm{TE}} =
+    \eta_0k_0/\beta$; the coax TEM has $\beta = k_0\sqrt{\epsr}$ and $Z_0 = \eta_0\ln(b/a)/(2\pi\sqrt{\epsr})$.
+  \item The substitution $E_z = -\jj\beta\phi$ makes the weak form linear in $\beta^2$; $\Ev_t$ in Whitney edge
+    elements, $\phi$ in P1; exact de Rham sequence, hence no spurious modes.
+  \item Shift-invert from just above $k_0^2\max\epsr\mu_{\mathrm r}$ gives the fundamental first; $(0,\vec\phi)$ are
+    trivial $\beta^2 = 0$ solutions; loss gives complex symmetric matrices and $\Imag\beta < 0$.
+  \item Modes are orthogonal for the unconjugated product $\int\vec e_m\times\vec h_n\cdot\zh$, also with loss, and
+    exactly so in the discrete setting; it is the product used to extract amplitudes.
+  \item Modes are scaled to one watt and signed by an integration line. $Z_{pv}$, $Z_{pi}$, $Z_{vi}$ agree for TEM
+    and differ for TE$_{10}$ (429, 264, \SI{337}{\ohm} for WR42 at \SI{20}{GHz}).
+  \item The current must be an area integral (Ampère averaged over level curves, $\Order(h^2)$), not a single loop.
+  \item PEC symmetry plane where $\Ev$ is normal (multiplier 2 for TE$_{10}$), PMC where $\Ev$ is tangential
+    (multiplier $\tfrac12$). Below about \SI{1}{MHz} the curl--curl formulation breaks down as $f^{-2}$.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+The modes of rectangular and circular waveguides and of the coax, with their fields, power and attenuation, are
+derived in \textcite[ch.~3]{Pozar2012}; \textcite{Collin2001} treats the general theory of guided modes, including
+orthogonality, completeness and the reciprocity argument used here.
+The edge-element mode formulation and the substitution that makes it linear in $\beta^2$ are due to
+\textcite{LeeSunCendes1991}; \textcite{Jin2014} presents it, with the element matrices and the treatment of ports in
+3D, from the engineer's side. For the mathematics of edge elements, \textcite{Bossavit1988} introduced Whitney forms
+to computational electromagnetism and \textcite{Bossavit1998} explains them with the de Rham diagram in mind;
+\textcite{Monk2003} gives the convergence theory for Maxwell's equations, and \textcite{Boffi2010} the theory of
+eigenvalue approximation, including why some discretisations produce spurious modes. The shift-invert Arnoldi method
+is documented in the ARPACK guide \parencite{Lehoucq1998}. For the low-frequency breakdown and a vector-potential
+remedy compatible with edge elements, see \textcite{DyczijEdlinger1998}.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[WR90 by hand]
+  The X-band guide WR90 has $a = \SI{22.86}{mm}$, $b = \SI{10.16}{mm}$. At \SI{10}{GHz}, compute the TE$_{10}$ cut-off
+  frequency, $\beta$, $Z_{\mathrm{TE}}$ and the three impedances of \cref{eq:pm-Zte10}.
+  \answer{$f_c = \SI{6.56}{GHz}$, $\beta = \SI{158.2}{rad/m}$, $Z_{\mathrm{TE}} = \SI{499.0}{\ohm}$; $Z_{pv} = 443.5$,
+    $Z_{pi} = 273.6$, $Z_{vi} = \SI{348.3}{\ohm}$.}
+\end{exercise}
+
+\begin{exercise}[Whitney functions on the reference triangle]
+  On the triangle $(0,0)$, $(1,0)$, $(0,1)$, show that $\vec N_{01} = (1-y,\ x)$. Check by direct integration that its
+  tangential integral is $1$ along the edge from $(0,0)$ to $(1,0)$ and $0$ along the two other edges, and that its curl
+  is $2 = 1/\abs{T}$. Is its normal component continuous across the edge from $(1,0)$ to $(0,1)$ if the neighbouring
+  triangle is $(1,0)$, $(1,1)$, $(0,1)$?
+  \hint{On the hypotenuse the tangent is $(-1,1)/\sqrt2$. The neighbour's function of the shared edge is not
+    $\vec N_{01}$; only the shared edge's coefficient is common.}
+\end{exercise}
+
+\begin{exercise}[Counting TEM modes]\label{exer:pm-tem}
+  A cross-section has a grounded outer conductor and $N$ inner conductors. Show that a Whitney field that is zero
+  tangentially on all conductors and has zero circulation around every triangle is $\Mat D\vec g$ for a P1 function
+  $g$ that is constant on each conductor, and deduce that such fields, modulo gradients of functions vanishing on all
+  conductors, form a space of dimension $N$. Why is this the number of TEM (or quasi-TEM) modes?
+  \hint{Zero tangential field on a conductor means equal nodal values of $g$ along it; fix $g = 0$ on the ground.}
+\end{exercise}
+
+\begin{exercise}[Power of an evanescent mode]
+  For TE$_{20}$ in WR42 at \SI{20}{GHz}, use \cref{eq:pm-te10H} with $\pi/a$ replaced by $2\pi/a$ and $\beta =
+  -\jj\alpha$ to show that $P$ is purely imaginary, and compute $\alpha$. What is $N$ for this mode, and why does the
+  code normalise it to $\abs{N} = 2$ instead of $P = 1$?
+  \answer{$\alpha = \SI{413.8}{Np/m}$; $P = \jj\,E_0^2ab\,\alpha/(4\omega\mu_0)$ is imaginary, $N = 2P$ is imaginary
+    too, and only its modulus can be fixed.}
+\end{exercise}
+
+\begin{exercise}[A half coax]
+  The coax is cut along a plane through its axis. Which wall condition replaces the missing half? Show that $V$ is
+  unchanged, $I$ and $P$ are halved, and that the impedance multiplier is $\tfrac12$.
+  \answer{The radial $\Ev$ lies in the plane: PMC. $Z^{\text{half}} = 2Z_0$, multiplier $\tfrac12$.}
+\end{exercise}
+
+\begin{exercise}[Limits of the slab-loaded guide]
+  Show that \cref{eq:pm-lsmdisp} gives the TE$_{10}$ mode of a guide completely filled with $\varepsilon_1$ when $d\to
+  b$, and of the empty guide when $d\to0$. Then estimate, with $10^{-16}/(k_0h)^2 = 10^{-3}$, the frequency below
+  which the coax mode with $h = \SI{0.05}{mm}$ loses three digits, and compare with \cref{fig:pm-lowf}.
+  \answer{$d = b$: $\tan(k_1b) = 0$, fundamental $k_1 = 0$, $\beta^2 = k_0^2\varepsilon_1 - (\pi/a)^2$. About
+    \SI{300}{kHz}; observed $10^{-3}$ between \SI{100}{} and \SI{200}{kHz}.}
+\end{exercise}

@@ -1,0 +1,26 @@
+mesh refine 0.5: 97350 nodes (295 x 330 grid lines), 193452 triangles; h_skin = 0.117 um = delta(20 GHz)/4
+  grid lines across the strip thickness: 44; across the ground thickness: 44; across the strip width: 131
+  smallest / largest x spacing 0.125 / 0.83 mm, largest aspect ratio of a triangle 6768 (bound)
+  f =    0e+00: R =   0.5123 Ohm/m (strip 0.4926, ground 0.0197, strip share 96.2 %), L = 583.850 nH/m
+  f =    1e+04: R =   0.5156 Ohm/m (strip 0.4926, ground 0.0230, strip share 95.5 %), L = 570.745 nH/m
+  f =    1e+05: R =   0.5762 Ohm/m (strip 0.4936, ground 0.0826, strip share 85.7 %), L = 389.017 nH/m
+  f =    1e+06: R =   0.6690 Ohm/m (strip 0.5393, ground 0.1298, strip share 80.6 %), L = 312.262 nH/m
+  f =    1e+07: R =   0.9823 Ohm/m (strip 0.7865, ground 0.1958, strip share 80.1 %), L = 299.144 nH/m
+  f =    1e+08: R =   2.7910 Ohm/m (strip 2.1145, ground 0.6765, strip share 75.8 %), L = 292.224 nH/m
+  f =    1e+09: R =   8.8075 Ohm/m (strip 6.6618, ground 2.1457, strip share 75.6 %), L = 289.194 nH/m
+  f =    1e+10: R =  27.9987 Ohm/m (strip 21.1924, ground 6.8063, strip share 75.7 %), L = 288.234 nH/m
+  f =    2e+10: R =  39.7438 Ohm/m (strip 30.0931, ground 9.6507, strip share 75.7 %), L = 288.103 nH/m
+  slope dlogR/dlogf 5-20 GHz: 0.5045
+  DC: strip 1/(sigma w t) = 0.4926, ground 1/(sigma w_g t_g) = 0.0197
+  static: C = 127.053 pF/m, G(1 GHz) = 14.199 mS/m, L_ext = 287.788 nH/m, Z0 = 47.593 Ohm, eps_eff = 3.2862
+  L(20 GHz) - L_ext = 0.315 nH/m; R/omega at 20 GHz = 0.316 nH/m
+  f = 1e+04: strip |K| w/I centre 1.000, max 1.000; ground |K| w/I under the centre 0.0671, at x = 5 mm 0.0401; image estimate centre 0.5000
+  f = 1e+06: strip |K| w/I centre 0.797, max 1.577; ground |K| w/I under the centre 0.4623, at x = 5 mm 0.0071; image estimate centre 0.5000
+  f = 1e+09: strip |K| w/I centre 0.664, max 42.536; ground |K| w/I under the centre 0.4445, at x = 5 mm 0.0068; image estimate centre 0.5000
+  f = 2e+10: strip |K| w/I centre 0.662, max 183.724; ground |K| w/I under the centre 0.4445, at x = 5 mm 0.0069; image estimate centre 0.5000
+  map 10MHz: log10(|J|/J_dc) from -0.23 to 0.71; delta = 20.90 um
+  map 1GHz: log10(|J|/J_dc) from -2.31 to 2.00; delta = 2.09 um
+  map 20GHz: log10(|J|/J_dc) from -7.13 to 2.84; delta = 0.47 um
+  20 GHz constraint, strip: |G u| = 7.149e+04 A, |j w b^T A| = 7.149e+04 A, difference 1.000000-0.000000j A; ground: |G u| = 5.018e+04, difference -1.000000-0.000000j
+  plain float64: |Z_u - Z_energy(assembled)|/|Z| = 1.22e-10, element-wise long double 1.22e-10, R_u = 39.743774622, R_loss = 39.743779022
+  2 steps of mixed-precision refinement: |Z_u - Z_energy(assembled)|/|Z| = 4.14e-12, element-wise long double 4.11e-12, R_u = 39.743778874, R_loss = 39.743779023

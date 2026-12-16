@@ -1,0 +1,6 @@
+h = 1.131 mm: 19241 edges, 50542 unknowns, LU 6.55e+06, factor 0.51 s, peak 435 MB; crossing +8.989 MHz, level -5.13e-04 dB, phase -1.44e-02 deg, S11 min +5.879 MHz
+h = 0.800 mm: 39553 edges, 105278 unknowns, LU 1.6e+07, factor 1.48 s, peak 793 MB; crossing +0.907 MHz, level -6.17e-05 dB, phase -1.75e-03 deg, S11 min +0.508 MHz
+h = 0.566 mm: 78513 edges, 211550 unknowns, LU 4.12e+07, factor 6.05 s, peak 1631 MB; crossing -0.041 MHz, level -4.31e-06 dB, phase -6.77e-04 deg, S11 min -0.087 MHz
+h = 0.400 mm: 154887 edges, 421602 unknowns, LU 9.39e+07, factor 16.63 s, peak 3232 MB; crossing -0.099 MHz, level +1.46e-06 dB, phase -4.18e-04 deg, S11 min -0.102 MHz
+LS order of |error| over the three finest levels: 3.19
+aluminium (finest): crossing -45.5 kHz vs Al reference, shift -2.3622 MHz

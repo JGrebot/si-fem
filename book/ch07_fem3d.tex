@@ -1,0 +1,2255 @@
+% Chapter 7: three-dimensional finite elements with waveports (modules mesh3d, fem3d, sparams, nedelec2, portmodes2;
+% checks 6, 7, 8, 16, 18, 19).
+% Numbers: RESULTS.md, out/check_06.json, check_07.json, check_08.json, check_16.json, and the book scripts
+% book/scripts/ch07_*.py (data in figures/data/ch07_*); out/check_18.json, check_19.json for the second-order elements.
+\chapter{Three-dimensional finite elements with waveports}\label{ch:fem3d}
+
+The cross-sections of \cref{ch:static,ch:fem-static,ch:skin} assumed that nothing changes along the line. A real
+channel is not uniform everywhere. A signal leaves a trace through a via, crosses a connector, turns a corner, or, in
+a waveguide system, meets a junction, a step or a septum. At such a \emph{discontinuity} the field is genuinely
+three-dimensional, and if the discontinuity is not small compared with the wavelength, no quasi-static circuit model
+describes it reliably. The engineering question of this chapter is therefore: \emph{given a three-dimensional piece of
+structure between uniform feed lines, how do we compute its scattering matrix from Maxwell's equations, and how do we
+know the answer is right?}
+
+\Cref{fig:f3-guide} shows the setting in its simplest form, which we keep throughout the chapter: a piece of
+rectangular waveguide, closed by metal walls, with an obstacle inside. The two ends are \emph{waveports}, the faces of
+imagined semi-infinite feed guides. A wave of known amplitude $a_1$ arrives at port~1; part of it is reflected
+($b_1$), part is transmitted to port~2 ($b_2$). The ratios $b_1/a_1$ and $b_2/a_1$ are the first column of the
+scattering matrix. The port modes, their normalisation and their phase were the subject of \cref{ch:ports}; here we
+compute the field inside and read the amplitudes from it.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.0, x={(1cm,0cm)}, y={(0cm,1cm)}]
+    \def\dx{0.9}\def\dy{0.55}
+    % back edges of the guide
+    \draw[sgray!70, densely dashed] (0,0) -- (\dx,\dy) -- (8+\dx,\dy);
+    \draw[sgray!70, densely dashed] (\dx,\dy) -- (\dx,1.3+\dy);
+    % obstacle (dielectric block)
+    \fill[dielectric, draw=sblue!60] (3.4,0) -- (4.6,0) -- (4.6+\dx,\dy) -- (4.6+\dx,1.3+\dy) -- (4.6,1.3)
+      -- (3.4,1.3) -- cycle;
+    \draw[sblue!60] (3.4,1.3) -- (3.4+\dx,1.3+\dy) -- (4.6+\dx,1.3+\dy);
+    \node[font=\scriptsize, sblue!70!black] at (4.0,0.55) {$\epsr$};
+    % port faces
+    \fill[sred!12] (0,0) -- (\dx,\dy) -- (\dx,1.3+\dy) -- (0,1.3) -- cycle;
+    \fill[sred!12] (8,0) -- (8+\dx,\dy) -- (8+\dx,1.3+\dy) -- (8,1.3) -- cycle;
+    \draw[sred, thick] (0,0) -- (\dx,\dy) -- (\dx,1.3+\dy) -- (0,1.3) -- cycle;
+    \draw[sred, thick] (8,0) -- (8+\dx,\dy) -- (8+\dx,1.3+\dy) -- (8,1.3) -- cycle;
+    % front edges
+    \draw[thick] (0,0) -- (8,0) (0,1.3) -- (8,1.3) (\dx,1.3+\dy) -- (8+\dx,1.3+\dy);
+    \draw[thick] (8,0) -- (8+\dx,\dy);
+    % waves
+    \draw[sblue, very thick, -{Stealth[length=2.2mm]}] (-1.9,0.95) -- (-0.4,0.95) node[midway, above, font=\small] {$a_1$};
+    \draw[sred, very thick, -{Stealth[length=2.2mm]}] (-0.4,0.35) -- (-1.9,0.35) node[midway, below, font=\small] {$b_1$};
+    \draw[sred, very thick, -{Stealth[length=2.2mm]}] (9.3,0.65) -- (10.8,0.65) node[midway, above, font=\small] {$b_2$};
+    \node[font=\scriptsize, sred, align=center] at (0.45,-0.45) {port 1};
+    \node[font=\scriptsize, sred, align=center] at (8.45,-0.45) {port 2};
+    \node[font=\scriptsize, align=center] at (6.0,1.65) {PEC walls};
+    % axes
+    \draw[-{Stealth[length=1.6mm]}] (-2.0,-1.3) -- (-1.2,-1.3) node[right, font=\scriptsize] {$z$};
+    \draw[-{Stealth[length=1.6mm]}] (-2.0,-1.3) -- (-2.0,-0.7) node[above, font=\scriptsize] {$y$};
+    \draw[-{Stealth[length=1.6mm]}] (-2.0,-1.3) -- (-2.0+0.45,-1.3+0.28) node[right, font=\scriptsize] {$x$};
+    \draw[|-|] (0,-0.95) -- (8,-0.95);
+    \node[font=\scriptsize, fill=white, inner sep=1pt] at (4,-0.95) {$L$ (port to port)};
+  \end{tikzpicture}
+  \caption{The model problem of this chapter: a rectangular waveguide (WR42, $a = \SI{10.668}{mm}$ wide,
+    $b = \SI{4.318}{mm}$ high) of length $L$, with metal (PEC) walls and an obstacle inside, here a dielectric block.
+    The two end faces (red) are waveports. A known wave $a_1$ arrives at port~1; the solver computes the reflected
+    wave $b_1$ and the transmitted wave $b_2$. Without the block, $b_1 = 0$ and $b_2 = \ee^{-\jj\beta L}a_1$: the
+    first test of the solver.}
+  \label{fig:f3-guide}
+\end{figure}
+
+The chapter follows the usual path of a finite element computation, now in three dimensions and for a vector field.
+We derive the curl--curl equation for the electric field from Maxwell's equations (\cref{sec:f3-strong}) and its weak
+form (\cref{sec:f3-weak}). We discretise it with the edge elements of Nédélec on tetrahedra, the 3D cousins of the
+Whitney elements of \cref{ch:ports} (\cref{sec:f3-nedelec,sec:f3-assembly}). We then derive the waveport condition
+and the extraction of $S$ (\cref{sec:f3-port}). The matrix turns out to be complex symmetric, which makes the computed
+$S$ reciprocal and, without losses, unitary on every mesh; we will see that these exact properties are also a trap,
+because they cannot detect a wrong sign of time (\cref{sec:f3-sym}). Imperfect metal walls enter as a surface
+impedance (\cref{sec:f3-zs}). We then discuss the cost of the sparse direct solve and the frequency sweep
+(\cref{sec:f3-solve}), the expected convergence and its limits (\cref{sec:f3-conv}), and how second-order elements
+push those limits back (\cref{sec:f3-order2}), and finally verify the code against exact answers
+(\cref{sec:f3-verification}). \Cref{ch:combiner} applies all of this to a four-port waveguide combiner.
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  \Omega,\ \partial\Omega & the air (or dielectric) volume of the model, and its boundary; volume element $\dd V$\\
+  \nv & unit normal on $\partial\Omega$ pointing \emph{out of} $\Omega$ (into the metal on a wall)\\
+  k_0,\ \eta_0 & vacuum wavenumber $\omega/c_0$ and wave impedance $\sqrt{\mu_0/\varepsilon_0}\approx\SI{376.73}{\ohm}$\\
+  \epsr,\ \mu_{\mathrm r} & relative permittivity (complex if lossy, $\epsr = \varepsilon'(1-\jj\tand)$) and permeability\\
+  \vec F & test field (a virtual electric field) of the weak form\\
+  a(\Ev,\vec F) & the bilinear form $\int_\Omega[\mu_{\mathrm r}^{-1}\curl\Ev\cdot\curl\vec F - k_0^2\epsr\Ev\cdot\vec F]\,\dd V$\\
+  \lambda_i,\ \vec g_i & barycentric coordinate of node $i$ of a tetrahedron (a P1 hat function), and its constant gradient\\
+  \vec N_e,\ x_e & Whitney edge function of edge $e$, and its coefficient (the voltage along the edge)\\
+  \Mat K,\ \Mat T & curl--curl (\enquote{stiffness}) and mass matrices of the edge elements\\
+  \vec e_m,\ \vec h_m,\ N_m & transverse fields and unconjugated norm $\int(\vec e_m\times\vec h_m)\cdot\zh\,\dd A$ of port mode $m$\\
+  \vec u_m,\ c_m & projection vector of mode $m$ ($c_m = \vec u_m\cdot\vec x/N_m$), and the total modal amplitude $a_m + b_m$\\
+  a_m,\ b_m & incident and outgoing power-wave amplitudes at port mode $m$ ($\sqrt{\mathrm W}$)\\
+  Z_s,\ R_s,\ \delta & surface impedance $(1+\jj)R_s$ of a metal, surface resistance $1/(\sigma\delta)$, skin depth\\
+  \alpha_c & attenuation constant of a guide due to wall losses (Np/m)\\
+  h,\ n & typical edge length of the mesh, and number of unknowns\\
+\end{notation}
+
+%======================================================================================================================
+\section{Why a full-wave three-dimensional solve}
+\label{sec:f3-why}
+
+\subsection{Where the line models stop}
+
+The line models of the previous chapters rest on one assumption: the structure is uniform along $z$, so that the field
+of each mode is a fixed pattern times $\ee^{-\gamma z}$, and the cross-section alone determines everything. The
+assumption fails at every place where the structure changes along the signal path. On a printed circuit board these
+are the vias between layers, the pads and anti-pads around them, the launch from a trace into a connector, a bend, a
+gap in the reference plane. In a waveguide system they are steps, irises, posts, junctions and couplers.
+
+When a discontinuity is much smaller than the wavelength, a lumped model works: a via is a small series inductance
+with two shunt capacitances, extracted from a static field. The difficulty is that \enquote{much smaller} is quickly
+violated at the data rates of modern links. Take a via stub, the unused part of a via barrel below the layer where
+the signal leaves it, in FR-4 with $\epsr = 4.4$. At \SI{25}{GHz} the wavelength in the board is $c_0/(f\sqrt{\epsr})
+= \SI{12}{mm}/2.10 = \SI{5.7}{mm}$ (computed here), so a stub of \SI{1.4}{mm}, an ordinary length for a thick
+backplane, is a quarter of a wavelength. An open quarter-wave stub presents a short circuit at its top: the signal
+is almost completely reflected at that frequency. No lumped model built from statics predicts such a resonance; the
+full set of Maxwell's equations does.
+
+\subsection{What we compute}
+
+The device is enclosed in a volume $\Omega$ bounded by metal walls (or by artificial boundaries) and by the port
+faces. The answer we want is the scattering matrix $\Mat S$ that relates incoming and outgoing waves at the ports, as
+in \cref{ch:si}: for each port mode $q$ we send a wave of amplitude $a_q = 1$ and measure the outgoing amplitudes
+$b_m$, which form column $q$ of $\Mat S$. Inside $\Omega$ we solve the time-harmonic Maxwell equations at one
+frequency at a time; a frequency sweep repeats the solve.
+
+\subsection{The model problems of the chapter}
+
+We will meet three test problems of increasing difficulty, all in the standard WR42 waveguide ($a = \SI{10.668}{mm}$,
+$b = \SI{4.318}{mm}$, single-mode from \SIrange{14.05}{28.1}{GHz}):
+\begin{itemize}
+  \item an \emph{empty} section of length $L$: then nothing is reflected and the wave arrives at port~2 with the
+    phase of the guide, $S_{21} = \ee^{-\jj\beta L}$;
+  \item a dielectric \emph{slab} filling the whole cross-section: the exact $S$ follows from transmission-line theory;
+  \item an empty section with \emph{lossy} metal walls: the attenuation is known in closed form.
+\end{itemize}
+Each comes with an exact answer, so each tests the solver without any vendor tool in the loop.
+
+\begin{insummary}
+Discontinuities (vias, connectors, junctions) are three-dimensional and often not small compared with the
+wavelength; a quarter-wave via stub at \SI{25}{GHz} in FR-4 is only \SI{1.4}{mm} long. We solve the time-harmonic
+Maxwell equations in a closed volume with waveports and extract the scattering matrix. Three exact references (empty
+guide, full-width slab, lossy walls) will test every part of the solver.
+\end{insummary}
+
+%======================================================================================================================
+\section{The curl--curl equation}
+\label{sec:f3-strong}
+
+\subsection{From Maxwell's equations to one equation for \texorpdfstring{$\Ev$}{E}}
+
+With the time dependence $\ee^{+\jj\omega t}$ used throughout this book, every time derivative becomes a
+multiplication by $\jj\omega$, and the two curl equations of Maxwell read
+\begin{equation}
+  \curl\Ev = -\jj\omega\mu_0\mu_{\mathrm r}\Hv, \qquad \curl\Hv = \jj\omega\varepsilon_0\varepsilon'\Ev + \sigma\Ev .
+  \label{eq:f3-maxwell}
+\end{equation}
+The conduction current $\sigma\Ev$ of a lossy dielectric can be folded into the permittivity. Factor
+$\jj\omega\varepsilon_0$ out of the right-hand side of the second equation:
+\[
+  \jj\omega\varepsilon_0\varepsilon'\Ev + \sigma\Ev = \jj\omega\varepsilon_0\Bigl(\varepsilon' - \jj\frac{\sigma}{\omega\varepsilon_0}\Bigr)\Ev
+  = \jj\omega\varepsilon_0\epsr\Ev ,
+\]
+with a complex relative permittivity $\epsr = \varepsilon' - \jj\sigma/(\omega\varepsilon_0)$. A dielectric described
+by a loss tangent has $\epsr = \varepsilon'(1-\jj\tand)$, the same form. With $\ee^{+\jj\omega t}$, a lossy material
+has $\Imag\epsr < 0$; this sign is one of the convention tests of the code.
+
+Now eliminate $\Hv$. Divide the first equation by $\mu_{\mathrm r}$ and take the curl:
+\[
+  \curl\bigl(\mu_{\mathrm r}^{-1}\curl\Ev\bigr) = -\jj\omega\mu_0\,\curl\Hv = -\jj\omega\mu_0\,(\jj\omega\varepsilon_0\epsr\Ev)
+  = \omega^2\mu_0\varepsilon_0\,\epsr\Ev .
+\]
+Since $\omega^2\mu_0\varepsilon_0 = (\omega/c_0)^2 = k_0^2$, we obtain the \emph{curl--curl equation}
+\begin{equation}
+  \boxed{\;\curl\bigl(\mu_{\mathrm r}^{-1}\curl\Ev\bigr) - k_0^2\,\epsr\,\Ev = \vec 0 \qquad\text{in } \Omega .\;}
+  \label{eq:f3-curlcurl}
+\end{equation}
+It is the 3D version of the equation from which \cref{ch:ports} derived the mode problem. The magnetic field is
+recovered afterwards from Faraday's law, $\Hv = \jj\curl\Ev/(\omega\mu_0\mu_{\mathrm r})$.
+
+\subsection{A quick check with the TE\texorpdfstring{$_{10}$}{10} mode}
+
+It is reassuring to see the familiar waveguide mode come out of \cref{eq:f3-curlcurl}. Take an empty guide
+($\epsr = \mu_{\mathrm r} = 1$) and the field $\Ev = \vec y\,\sin(\pi x/a)\,\ee^{-\jj\beta z}$, with $\vec y$ the unit
+vector along $y$. Its divergence is zero (it does not depend on $y$), so the vector identity $\curl\curl\Ev =
+\grad(\divg\Ev) - \nabla^2\Ev$ reduces to $-\nabla^2\Ev$. Each derivative in $x$ brings a factor $-(\pi/a)^2$ after
+two differentiations, and each derivative in $z$ a factor $(-\jj\beta)^2 = -\beta^2$, so
+\[
+  \curl\curl\Ev = \bigl((\pi/a)^2 + \beta^2\bigr)\Ev ,
+\]
+and \cref{eq:f3-curlcurl} holds if $\beta^2 = k_0^2 - (\pi/a)^2$: the dispersion relation of TE$_{10}$, with cut-off
+wavenumber $k_c = \pi/a$. The field also vanishes on the side walls $x = 0$ and $x = a$, where it would be tangential,
+and is normal to the broad walls $y = 0$ and $y = b$: it satisfies the metal boundary conditions.
+
+\subsection{Gauss's law is hidden inside}
+
+Maxwell's equations also contain Gauss's law, $\divg(\varepsilon_0\epsr\Ev) = 0$ in a source-free region. We did not
+impose it, and we do not need to: take the divergence of \cref{eq:f3-curlcurl}. The divergence of a curl is zero, so
+what remains is $-k_0^2\divg(\epsr\Ev) = 0$, and for $k_0\ne0$ Gauss's law follows. The same argument at an interface
+shows that the normal component of $\Dv$ is continuous. This is good news at ordinary frequencies, and bad news as
+$k_0\to0$: the information that enforces Gauss's law is multiplied by $k_0^2$ and fades away. This is the origin of
+the low-frequency breakdown met in \cref{sec:pm-lowf}; we will see in \cref{sec:f3-nedelec} how it appears in the 3D
+matrix.
+
+\subsection{Boundary and interface conditions}
+
+The boundary $\partial\Omega$ consists of three kinds of surfaces, and each gets a condition.
+\begin{itemize}
+  \item \emph{Metal walls} (perfect electric conductor, PEC): the tangential electric field vanishes,
+    $\nv\times\Ev = \vec 0$.
+  \item \emph{Magnetic walls} (perfect magnetic conductor, PMC): the tangential magnetic field vanishes,
+    $\nv\times\Hv = \vec 0$, which by Faraday's law is $\nv\times(\mu_{\mathrm r}^{-1}\curl\Ev) = \vec 0$. No material
+    behaves like this; PMC walls appear as symmetry planes.
+  \item \emph{Ports}: the field on the face is a superposition of port modes, a known incident wave plus unknown
+    outgoing ones (\cref{sec:f3-port}). Later, \emph{impedance walls} for imperfect metals (\cref{sec:f3-zs}).
+\end{itemize}
+Inside $\Omega$, $\epsr$ and $\mu_{\mathrm r}$ are constant in each material and jump at interfaces. There, Maxwell's
+equations in integral form require the tangential components of $\Ev$ and of $\Hv$ to be continuous. Gauss's law, as
+we just saw, then gives the continuity of the normal component of $\Dv = \varepsilon_0\epsr\Ev$, so the normal
+component of $\Ev$ itself \emph{jumps} by the ratio of the permittivities. This last fact will decide the choice of
+finite elements.
+
+\begin{insummary}
+Eliminating $\Hv$ from Maxwell's equations with $\ee^{+\jj\omega t}$ gives $\curl(\mu_{\mathrm r}^{-1}\curl\Ev) -
+k_0^2\epsr\Ev = 0$, with losses in a complex $\epsr$ ($\Imag\epsr<0$). Gauss's law is contained in it for $k_0\ne0$
+only. Metal walls impose $\nv\times\Ev = 0$, symmetry planes may impose $\nv\times\Hv = 0$; at interfaces the
+tangential $\Ev$ and $\Hv$ are continuous and the normal $\Ev$ jumps.
+\end{insummary}
+
+%======================================================================================================================
+\section{The weak form}
+\label{sec:f3-weak}
+
+\subsection{Integration by parts for the curl}
+
+As in \cref{ch:fem-static}, we multiply the equation by a test function, integrate, and move one derivative onto the
+test function. The test function is now a vector field $\vec F$, a \enquote{virtual} electric field. The tool for
+moving a curl is the product rule
+\begin{equation}
+  \divg(\vec A\times\vec F) = \vec F\cdot\curl\vec A - \vec A\cdot\curl\vec F ,
+  \label{eq:f3-productrule}
+\end{equation}
+valid for any two differentiable vector fields (write both sides in components to check it). Integrate over $\Omega$
+and apply the divergence theorem to the left-hand side:
+\[
+  \oint_{\partial\Omega}(\vec A\times\vec F)\cdot\nv\,\dd S = \int_\Omega\vec F\cdot\curl\vec A\,\dd V - \int_\Omega\vec
+  A\cdot\curl\vec F\,\dd V .
+\]
+The integrand on the left is a triple product, which can be rotated cyclically: $(\vec A\times\vec F)\cdot\nv =
+(\nv\times\vec A)\cdot\vec F$. Rearranging,
+\begin{equation}
+  \int_\Omega\vec F\cdot\curl\vec A\,\dd V = \int_\Omega\vec A\cdot\curl\vec F\,\dd V + \oint_{\partial\Omega}(\nv\times\vec A)
+  \cdot\vec F\,\dd S .
+  \label{eq:f3-green}
+\end{equation}
+This is the curl version of Green's formula: the curl moves from $\vec A$ to $\vec F$, at the price of a boundary
+term that contains only the \emph{tangential} part of $\vec A$ (through $\nv\times\vec A$).
+
+\subsection{Deriving the weak form}
+
+Take the dot product of \cref{eq:f3-curlcurl} with $\vec F$, integrate over $\Omega$, and apply \cref{eq:f3-green}
+with $\vec A = \mu_{\mathrm r}^{-1}\curl\Ev$:
+\[
+  \int_\Omega\bigl[\mu_{\mathrm r}^{-1}\curl\Ev\cdot\curl\vec F - k_0^2\epsr\Ev\cdot\vec F\bigr]\dd V
+  + \oint_{\partial\Omega}\bigl(\nv\times\mu_{\mathrm r}^{-1}\curl\Ev\bigr)\cdot\vec F\,\dd S = 0 .
+\]
+By Faraday's law, $\mu_{\mathrm r}^{-1}\curl\Ev = -\jj\omega\mu_0\Hv$, so the boundary term is a tangential magnetic
+field. With the bilinear form
+\begin{equation}
+  a(\Ev,\vec F) = \int_\Omega\bigl[\mu_{\mathrm r}^{-1}\curl\Ev\cdot\curl\vec F - k_0^2\epsr\,\Ev\cdot\vec F\bigr]\dd V ,
+  \label{eq:f3-a}
+\end{equation}
+the solution satisfies, for every admissible test field $\vec F$,
+\begin{equation}
+  \boxed{\;a(\Ev,\vec F) - \jj\omega\mu_0\oint_{\partial\Omega}(\nv\times\Hv)\cdot\vec F\,\dd S = 0 .\;}
+  \label{eq:f3-weak}
+\end{equation}
+Only first derivatives of $\Ev$ appear: the curl, and nothing else. The space of fields for which $a$ makes sense,
+fields that are square-integrable with a square-integrable curl, is called $H(\mathrm{curl};\Omega)$. Its fields must
+have a continuous tangential component across any surface (otherwise the curl would contain a surface delta
+function), but their normal component may jump. This is exactly the behaviour of the physical $\Ev$ at an interface.
+
+\emph{Interfaces need no special treatment.} If $\Omega$ contains several materials, apply \cref{eq:f3-green} in
+each and add. An interface between materials 1 and 2 appears twice, with opposite normals, and contributes
+$-\jj\omega\mu_0\int(\nv_1\times\Hv_1 + \nv_2\times\Hv_2)\cdot\vec F\,\dd S = -\jj\omega\mu_0\int\nv_1\times(\Hv_1 -
+\Hv_2)\cdot\vec F\,\dd S$. This is zero because the tangential $\Hv$ is continuous (and the test field is tangentially
+continuous, so that the same $\vec F$ appears on both sides). The interface condition is \emph{natural}: it holds for
+the solution of \cref{eq:f3-weak} without being imposed.
+
+\subsection{What each boundary contributes}
+
+The boundary integral of \cref{eq:f3-weak} is split over the kinds of boundary.
+
+\emph{PEC walls: an essential condition.} We require the solution and every test field to have zero tangential
+component on the metal. Then the boundary term vanishes there, because $(\nv\times\Hv)\cdot\vec F = \Hv\cdot(\vec
+F\times\nv)$ and $\vec F\times\nv$ involves only the tangential part of $\vec F$, which is zero. The condition is
+imposed on the space of functions, like the Dirichlet condition of \cref{ch:fem-static}.
+
+\emph{PMC faces: a natural condition.} There $\nv\times\Hv = 0$, so the boundary term vanishes by itself. Nothing is
+imposed on the field: in the discrete problem, the unknowns on a PMC face are simply left free. A PMC face costs no
+code at all.
+
+\emph{Ports and impedance walls} are the only places where the boundary term survives. On a port, $\Hv_t$ is a
+combination of the port's modes, and the term becomes the port condition (\cref{sec:f3-port}). On an imperfect metal
+wall, $\Hv_t$ is proportional to $\Ev_t$, and the term becomes a surface mass matrix (\cref{sec:f3-zs}).
+
+\subsection{No complex conjugate}
+
+In \cref{eq:f3-a} we wrote $\Ev\cdot\vec F$, not $\Ev\cdot\vec F^*$. Both choices lead to valid methods; they differ in
+the structure of the matrix. Without the conjugate, $a$ is \emph{bilinear}, and it is symmetric, $a(\Ev,\vec F) =
+a(\vec F,\Ev)$, even when $\epsr$ is complex. The discrete matrix will be complex symmetric, $\Mat A^\T = \Mat A$, and
+we will see in \cref{sec:f3-sym} that this single property makes the computed scattering matrix reciprocal on every
+mesh. With the conjugate, the form would be Hermitian only for lossless materials, and the matrix would lose this
+structure as soon as there is loss.
+
+\subsection{Symmetry planes}
+
+A symmetric device can be cut in half along its plane of symmetry, if the excitation shares the symmetry.
+\Cref{sec:pm-sym} gave the rule: a plane that the electric field crosses normally is a PEC wall; a plane that contains
+the electric field is a PMC wall. For TE$_{10}$, whose field is vertical, the horizontal mid-plane $y = b/2$ is PEC
+and the vertical mid-plane $x = a/2$ is PMC (\cref{fig:f3-half}). In the weak form the first is an essential condition
+(delete the unknowns on the cut), the second a natural one (do nothing). In the code, every boundary face is PEC unless
+it is listed as a port, a PMC face or an impedance wall; a half-height model is therefore just a guide of height $b/2$,
+and a half-width model is a guide of width $a/2$ with one face declared PMC. The half model has about half the unknowns,
+and the direct solver, whose cost grows faster than linearly (\cref{sec:f3-solve}), gains more than a factor of two.
+Check~8 verifies both half models against the exact slab answer (\cref{sec:f3-verification}).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=0.36]
+    % full guide
+    \begin{scope}
+      \draw[thick] (0,0) rectangle (10.668,4.318);
+      \foreach \x in {1.2,2.4,...,9.6} {
+        \pgfmathsetmacro{\s}{sin(180*\x/10.668)}
+        \draw[sblue, -{Stealth[length=1.2mm]}] (\x,2.159-1.6*\s) -- (\x,2.159+1.6*\s);
+      }
+      \draw[sred, densely dashed, thick] (0,2.159) -- (10.668,2.159);
+      \draw[sgreen!70!black, densely dashed, thick] (5.334,0) -- (5.334,4.318);
+      \node[font=\scriptsize, anchor=north] at (5.334,-0.2) {(a) full guide, TE$_{10}$};
+    \end{scope}
+    % half height
+    \begin{scope}[shift={(13,0)}]
+      \fill[sgray!10] (0,2.159) rectangle (10.668,4.318);
+      \draw[thick] (0,2.159) -- (0,0) -- (10.668,0) -- (10.668,2.159);
+      \draw[sred, line width=1.6pt] (0,2.159) -- (10.668,2.159);
+      \foreach \x in {1.2,2.4,...,9.6} {
+        \pgfmathsetmacro{\s}{sin(180*\x/10.668)}
+        \draw[sblue, -{Stealth[length=1.2mm]}] (\x,2.159-1.6*\s) -- (\x,2.159);
+      }
+      \node[font=\scriptsize, sred, anchor=south] at (5.334,2.25) {PEC: $\nv\times\Ev = 0$};
+      \node[font=\scriptsize, anchor=north] at (5.334,-0.2) {(b) half height};
+    \end{scope}
+    % half width
+    \begin{scope}[shift={(26,0)}]
+      \fill[sgray!10] (5.334,0) rectangle (10.668,4.318);
+      \draw[thick] (5.334,0) -- (0,0) -- (0,4.318) -- (5.334,4.318);
+      \draw[sgreen!70!black, line width=1.6pt] (5.334,0) -- (5.334,4.318);
+      \foreach \x in {1.2,2.4,...,4.8} {
+        \pgfmathsetmacro{\s}{sin(180*\x/10.668)}
+        \draw[sblue, -{Stealth[length=1.2mm]}] (\x,2.159-1.6*\s) -- (\x,2.159+1.6*\s);
+      }
+      \node[font=\scriptsize, sgreen!50!black, anchor=west, align=left] at (5.5,2.159) {PMC:\\$\nv\times\Hv = 0$};
+      \node[font=\scriptsize, anchor=north] at (5.334,-0.2) {(c) half width};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Symmetry planes for the TE$_{10}$ field (blue arrows) of WR42. (a) The field is vertical, crossed normally
+    by the mid-height plane (red) and contained in the mid-width plane (green). (b) The half-height model replaces the
+    upper half by a PEC wall, an essential condition (the unknowns on it are removed). (c) The half-width model
+    replaces the right half by a PMC wall, a natural condition (nothing is imposed). Port impedances of half models
+    need the multipliers $2$ and $\tfrac12$ of \cref{sec:pm-sym}; the S-parameters do not.}
+  \label{fig:f3-half}
+\end{figure}
+
+\begin{insummary}
+Multiplying by a test field $\vec F$ and moving the curl with $\divg(\vec A\times\vec F) = \vec F\cdot\curl\vec A -
+\vec A\cdot\curl\vec F$ gives $a(\Ev,\vec F) - \jj\omega\mu_0\oint(\nv\times\Hv)\cdot\vec F = 0$. PEC is essential
+(remove the wall unknowns), PMC and dielectric interfaces are natural (nothing to do); only ports and impedance walls
+leave a boundary term. The form is bilinear, without conjugate, so the matrix will be complex symmetric. Symmetry
+planes are PEC or PMC faces.
+\end{insummary}
+
+%======================================================================================================================
+\section{Edge elements on tetrahedra}
+\label{sec:f3-nedelec}
+
+\subsection{Why not three nodal functions per node}
+
+The obvious discretisation of a vector field puts one piecewise linear (P1) hat function per node and per Cartesian
+component: three unknowns per node, $E_x$, $E_y$ and $E_z$. Such \emph{nodal} vector elements were the first to be
+tried, and they fail for three reasons, which we take one at a time.
+
+\emph{The normal component cannot jump.} A nodal field is continuous in all three components across every face of the
+mesh. At a dielectric interface the true normal component of $\Ev$ jumps by the ratio of permittivities: by a factor
+of $4$ at the faces of the slab of check~8. A continuous approximation must smear this jump over the neighbouring
+elements, and converges badly near interfaces. (\Cref{fig:f3-continuity} shows what we want instead.)
+
+\emph{Metal edges and corners overconstrain the field.} At a node on a flat PEC wall, the two tangential components
+must vanish and the normal one is free. At a node on the edge where two walls meet, two different normals are present,
+and a single nodal vector can satisfy both conditions only if all three components vanish, although the true field
+along the edge of a re-entrant corner may even be infinite. Nodal elements need special treatment at every such node.
+
+\emph{Spurious solutions.} The curl--curl operator ignores every gradient field: $\curl\grad\phi = 0$. In the
+continuous problem these fields are controlled only by the mass term. A discrete space that does not contain the
+discrete gradients exactly has fields with a small but non-zero curl that are \enquote{almost gradients}; they appear as
+non-physical solutions, the spurious modes discussed for the 2D mode problem in \cref{sec:pm-edge}. In a driven 3D
+problem they show up as resonances where there should be none.
+
+All three difficulties disappear with \emph{edge elements}, also called Nédélec elements after
+\textcite{Nedelec1980}, who introduced them for $\mathbb{R}^3$, or Whitney elements after the differential forms of
+\textcite{Whitney1957}, which turn out to be the lowest-order case \parencite{Bossavit1988}. \Cref{ch:ports} built them
+on triangles; here we build them on tetrahedra.
+
+\subsection{The Whitney function of one edge}
+
+Take a tetrahedron with vertices $\vec p_0,\vec p_1,\vec p_2,\vec p_3$. Its \emph{barycentric coordinates}
+$\lambda_0,\dots,\lambda_3$ are the four P1 hat functions restricted to it: each $\lambda_i$ is linear, equals $1$ at
+$\vec p_i$ and $0$ on the opposite face, and $\lambda_0 + \lambda_1 + \lambda_2 + \lambda_3 = 1$. Their gradients
+$\vec g_i = \grad\lambda_i$ are constant vectors, perpendicular to the face opposite $\vec p_i$. To the edge from
+$\vec p_i$ to $\vec p_j$ we associate the vector field
+\begin{equation}
+  \boxed{\;\vec N_{ij} = \lambda_i\,\vec g_j - \lambda_j\,\vec g_i .\;}
+  \label{eq:f3-whitney}
+\end{equation}
+It is the formula of \cref{eq:pm-whitney} with one more coordinate. A tetrahedron has six edges and therefore six
+such functions. \Cref{fig:f3-whitney} draws one of them; it swirls around the edge opposite to its own, in the
+direction of its edge. We check its properties one by one.
+
+\emph{1. Along its own edge, the tangential component is constant and its line integral is $1$.} On the edge from
+$\vec p_i$ to $\vec p_j$, the other two coordinates vanish and $\lambda_i + \lambda_j = 1$. With the edge vector $\vec
+t = \vec p_j - \vec p_i$, the linear function $\lambda_j$ goes from $0$ to $1$ along the edge, so $\vec g_j\cdot\vec t =
+1$; likewise $\vec g_i\cdot\vec t = -1$. Hence on the edge $\vec N_{ij}\cdot\vec t = \lambda_i + \lambda_j = 1$, and
+the line integral $\int_0^1\vec N_{ij}\cdot\vec t\,\dd s$ equals $1$.
+
+\emph{2. On every face that does not contain the edge, the tangential component is zero.} There are two such faces.
+On the face opposite $\vec p_i$, $\lambda_i = 0$, so $\vec N_{ij} = -\lambda_j\vec g_i$; and $\vec g_i$ is
+perpendicular to that face. So $\vec N_{ij}$ is normal to the face: no tangential component. The face opposite $\vec
+p_j$ is handled the same way. In particular the line integral of $\vec N_{ij}$ along each of the five other edges is
+zero, since each of them lies in one of these two faces.
+
+\emph{3. On a face that contains the edge, the tangential trace is the 2D Whitney function of that edge.} On such a face
+the fourth coordinate vanishes, the other three are the barycentric coordinates of the triangle, and the tangential
+parts of the $\vec g$'s are their in-plane gradients. So the tangential trace of \cref{eq:f3-whitney} is
+\cref{eq:pm-whitney} on the triangle. This is what allows the 3D field and the 2D port modes of \cref{ch:ports} to
+meet edge by edge on a port face.
+
+\emph{4. Its curl is constant and its divergence is zero.} The product rule $\curl(\lambda\vec g) = \grad\lambda\times\vec
+g + \lambda\curl\vec g$, with $\curl\vec g = 0$ for a constant vector, gives
+\begin{equation}
+  \curl\vec N_{ij} = \vec g_i\times\vec g_j - \vec g_j\times\vec g_i = 2\,\vec g_i\times\vec g_j ,
+  \label{eq:f3-curlN}
+\end{equation}
+a constant vector on the tetrahedron. Similarly $\divg(\lambda_i\vec g_j) = \vec g_i\cdot\vec g_j$, so $\divg\vec
+N_{ij} = \vec g_i\cdot\vec g_j - \vec g_j\cdot\vec g_i = 0$: inside each element the field is divergence-free, as the
+physical field in a homogeneous region.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[view={115}{22}, width=0.62\linewidth, height=0.5\linewidth, axis lines=none, clip=false,
+        xmin=0, xmax=1, ymin=0, ymax=1, zmin=0, zmax=1]
+      \addplot3[sgray, thick] coordinates {(0,0,0) (0,1,0) (0,0,1) (0,0,0) (0,1,0)};
+      \addplot3[sgray, thick] coordinates {(1,0,0) (0,1,0)};
+      \addplot3[sgray, thick] coordinates {(1,0,0) (0,0,1)};
+      \addplot3[sred, line width=1.6pt] coordinates {(0,0,0) (1,0,0)};
+      \addplot3[sblue, quiver={u=\thisrow{u}, v=\thisrow{v}, w=\thisrow{w}, scale arrows=0.2},
+        -{Stealth[length=1.6mm]}, semithick] table[x=x, y=y, z=z] {../figures/data/ch07_whitney.dat};
+      \node[font=\scriptsize, anchor=south east] at (axis cs:0,0,0) {$\vec p_0$};
+      \node[font=\scriptsize, anchor=north] at (axis cs:1,0,0) {$\vec p_1$};
+      \node[font=\scriptsize, anchor=west] at (axis cs:0,1,0) {$\vec p_2$};
+      \node[font=\scriptsize, anchor=south] at (axis cs:0,0,1) {$\vec p_3$};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{The Whitney function $\vec N_{01} = \lambda_0\vec g_1 - \lambda_1\vec g_0 = (1-y-z,\ x,\ x)$ of the edge
+    from $\vec p_0$ to $\vec p_1$ (red) on the corner tetrahedron with vertices at the origin and at the three unit
+    points, sampled on a barycentric grid. It points along its edge on that edge, with line integral $1$; it is
+    normal to the two faces that do not contain the edge, $x = 0$ (where it equals $(1-y-z)(1,0,0)$) and
+    $x+y+z = 1$ (where it equals $x(1,1,1)$); its curl is the constant $(0,-2,2)$. Data and numerical checks
+    of the properties: \code{book/scripts/ch07\_numbers.py}.}
+  \label{fig:f3-whitney}
+\end{figure}
+
+\begin{example}[The corner tetrahedron by hand]\label{ex:f3-corner}
+  Take $\vec p_0 = (0,0,0)$, $\vec p_1 = (1,0,0)$, $\vec p_2 = (0,1,0)$, $\vec p_3 = (0,0,1)$. The barycentric
+  coordinates are $\lambda_1 = x$, $\lambda_2 = y$, $\lambda_3 = z$ and $\lambda_0 = 1 - x - y - z$, with gradients
+  $\vec g_1 = (1,0,0)$, $\vec g_2 = (0,1,0)$, $\vec g_3 = (0,0,1)$, $\vec g_0 = (-1,-1,-1)$. The function of edge
+  $(0,1)$ is
+  \[
+    \vec N_{01} = (1-x-y-z)(1,0,0) - x(-1,-1,-1) = (1-y-z,\ x,\ x) .
+  \]
+  On its edge ($y = z = 0$) its $x$-component is $1$: property 1. On the edge from $\vec p_2$ to $\vec p_3$ ($x = 0$,
+  $y+z = 1$) it vanishes altogether. Its curl, from \cref{eq:f3-curlN}, is $2\,\vec g_0\times\vec g_1 = 2\,(0,-1,1) =
+  (0,-2,2)$, which one can confirm by differentiating $(1-y-z, x, x)$ directly: $(\partial_yN_z - \partial_zN_y,\
+  \partial_zN_x - \partial_xN_z,\ \partial_xN_y - \partial_yN_x) = (0, -1-1, 1+1)$. The script
+  \code{ch07\_numbers.py} computes the line integrals of all six functions along all six edges; the result is the
+  identity matrix to $2\times10^{-16}$.
+\end{example}
+
+\subsection{The global field and tangential continuity}
+
+On the whole mesh, every edge $e$ carries one global function $\vec N_e$: on each tetrahedron that contains the
+edge, the local function of that edge (in a moment we discuss its orientation). The discrete electric field is
+\begin{equation}
+  \Ev_h = \sum_{\text{edges } e} x_e\,\vec N_e ,
+  \label{eq:f3-expansion}
+\end{equation}
+and by properties 1 and 2 the coefficient $x_e$ is exactly the line integral of $\Ev_h$ along edge $e$: a voltage, in
+volts. A lowest-order Nédélec field is therefore described by one voltage per edge.
+
+The key property follows from property 2. On a face shared by two tetrahedra (\cref{fig:f3-continuity}), the
+tangential trace of $\Ev_h$ involves only the three edges of that face, seen from either side, and property 3 says it
+is the same 2D Whitney field on both sides. So the tangential component of $\Ev_h$ is continuous across every face.
+The normal component involves the other edges of each tetrahedron, which are different on the two sides, and is free
+to jump. This is precisely what Maxwell requires at an interface: tangential continuity, nothing more. And a PEC wall
+is imposed by setting to zero the voltages of the edges that lie on it, which makes the tangential trace on the wall
+vanish, while the normal component stays free. Edges and corners of the metal need no special treatment.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.25]
+    \coordinate (A) at (0,0); \coordinate (B) at (2.6,-0.3); \coordinate (C) at (1.6,1.9);
+    \coordinate (L) at (-1.5,1.0); \coordinate (R) at (3.9,1.3);
+    \fill[sblue!10] (A) -- (B) -- (C) -- cycle;
+    \fill[sgreen!12] (A) -- (C) -- (L) -- cycle;
+    \fill[sorange!15] (B) -- (C) -- (R) -- cycle;
+    \draw[sgray] (A) -- (L) -- (C) (L) -- (B);
+    \draw[sgray] (B) -- (R) -- (C) (A) -- (R);
+    \draw[sred, line width=1.4pt] (A) -- (B) -- (C) -- cycle;
+    \node[font=\scriptsize, align=center] at (-0.9,1.9) {material 1\\$\varepsilon_1$};
+    \node[font=\scriptsize, align=center] at (3.6,2.2) {material 2\\$\varepsilon_2 = 4\varepsilon_1$};
+    % field arrows at the shared face
+    \coordinate (P) at (1.4,0.55);
+    \draw[sblue, very thick, -{Stealth[length=2mm]}] (P) -- ++(0.9,0.25);
+    \draw[sblue, thin] ($(P)+(0.9,0.25)$) -- (4.4,0.4) node[right, font=\scriptsize, align=left] {$\Ev_t$: the same\\on both sides};
+    \draw[sgreen!60!black, very thick, -{Stealth[length=2mm]}] (-0.9,0.15) -- ++(0.9,0.08);
+    \node[font=\scriptsize, sgreen!50!black, anchor=east] at (-0.95,0.15) {$E_{n1}$};
+    \draw[sorange!80!black, very thick, -{Stealth[length=2mm]}] (3.3,0.1) -- ++(0.25,0.02);
+    \node[font=\scriptsize, sorange!70!black, anchor=west] at (3.6,0.05) {$E_{n2} = E_{n1}/4$};
+  \end{tikzpicture}
+  \caption{Two tetrahedra of different materials sharing a face (red). The tangential trace of a Whitney field on the
+    face depends only on the voltages of the three shared edges, so it is the same seen from both tetrahedra: the
+    field is tangentially continuous. Its normal component depends on the edges that are not shared and may differ,
+    as $E_n$ must at an interface where $\varepsilon E_n$ is continuous. (Schematic: the normal components are drawn
+    as short arrows in the plane of the picture.)}
+  \label{fig:f3-continuity}
+\end{figure}
+
+\subsection{The de Rham sequence in three dimensions}
+
+The third failure of nodal elements, spurious solutions, is cured by a structural property that is worth seeing once in
+full. In three dimensions, four spaces are linked by three operators:
+\begin{equation}
+  \{\text{potentials } \phi\}\xrightarrow{\;\grad\;}\{\text{fields } \Ev\}\xrightarrow{\;\curl\;}\{\text{fluxes }
+  \Bv\}\xrightarrow{\;\divg\;}\{\text{densities}\} .
+  \label{eq:f3-derham}
+\end{equation}
+The curl of a gradient is zero and the divergence of a curl is zero. On a simply connected domain the converse also
+holds: a curl-free field is a gradient, and a divergence-free flux is a curl. The sequence is \emph{exact}.
+
+The lowest-order finite element spaces reproduce this sequence exactly (\cref{fig:f3-derham}): P1 functions with one
+value per node, Whitney edge functions with one voltage per edge, Raviart--Thomas face functions with one flux per
+face, and piecewise constants with one value per tetrahedron. The first link is the one that matters for us: the
+gradient of a P1 function is a Whitney field. To see it, take the P1 function $\phi_h$ with nodal values $\phi_n$. Its
+gradient is constant on each tetrahedron, and its line integral along the edge from node $m$ to node $n$ is $\phi_n -
+\phi_m$. The Whitney field with these edge voltages has the same six line integrals on each tetrahedron; a constant
+vector field on a tetrahedron is determined by its line integrals along three independent edges; and $\grad\phi_h$ is
+itself a Whitney field (take $\phi_h = \lambda_j$: $\vec g_j = \sum_i\lambda_i\vec g_j = \sum_{i\ne j}(\lambda_i\vec g_j
+- \lambda_j\vec g_i) = \sum_{i\ne j}\vec N_{ij}$, using $\sum_i\vec g_i = 0$). So the two coincide, and in matrix
+form the edge voltages of a discrete gradient are $\vec x = \Mat D\vec\phi$, with $\Mat D$ the edge--node incidence
+matrix ($-1$ at the start node, $+1$ at the end node of each edge).
+
+The curl of a Whitney field is constant on each tetrahedron, and its flux through a face is, by Stokes' theorem, the
+circulation of the field around the face: the signed sum of the three edge voltages. For a discrete gradient that sum
+is $(\phi_2-\phi_1) + (\phi_3-\phi_2) + (\phi_1-\phi_3) = 0$. Hence the discrete gradients are exactly in the kernel
+of the curl, and, on a simply connected mesh, nothing else is. The consequence for the matrix is
+\begin{equation}
+  \Mat K\Mat D = \Mat 0 ,
+  \label{eq:f3-KD}
+\end{equation}
+where $\Mat K$ is the curl--curl matrix defined below: the null space of $\Mat K$ is the space of discrete gradients,
+exactly, and has the dimension of the number of interior nodes. On the single corner tetrahedron the script confirms it:
+$\Mat K\Mat D\vec\phi = 0$ to round-off for a random $\vec\phi$, and $\Mat K$ has rank $3 = 6 - 3$ (six edges, three
+independent gradients).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum width=28mm,
+      minimum height=9mm}, ar/.style={-{Stealth[length=2mm]}, thick}]
+    \node[box] (c0) at (0,1.8) {potentials\\[-1pt]{\scriptsize $H^1$}};
+    \node[box] (c1) at (3.9,1.8) {electric fields\\[-1pt]{\scriptsize $H(\mathrm{curl})$}};
+    \node[box] (c2) at (7.8,1.8) {magnetic fluxes\\[-1pt]{\scriptsize $H(\mathrm{div})$}};
+    \node[box] (c3) at (11.7,1.8) {densities\\[-1pt]{\scriptsize $L^2$}};
+    \node[box, fill=sblue!6] (d0) at (0,0) {P1\\[-1pt]{\scriptsize value per node}};
+    \node[box, fill=sblue!6] (d1) at (3.9,0) {Nédélec (Whitney)\\[-1pt]{\scriptsize voltage per edge}};
+    \node[box, fill=sblue!6] (d2) at (7.8,0) {Raviart--Thomas\\[-1pt]{\scriptsize flux per face}};
+    \node[box, fill=sblue!6] (d3) at (11.7,0) {P0\\[-1pt]{\scriptsize value per tetrahedron}};
+    \draw[ar] (c0) -- node[above, font=\small] {$\grad$} (c1);
+    \draw[ar] (c1) -- node[above, font=\small] {$\curl$} (c2);
+    \draw[ar] (c2) -- node[above, font=\small] {$\divg$} (c3);
+    \draw[ar] (d0) -- node[above, font=\small] {$\Mat D$} (d1);
+    \draw[ar] (d1) -- node[above, font=\small] {$\Mat C$} (d2);
+    \draw[ar] (d2) -- node[above, font=\small] {$\Mat G$} (d3);
+    \foreach \a/\b in {c0/d0, c1/d1, c2/d2, c3/d3} \draw[ar, sgray] (\a) -- (\b);
+  \end{tikzpicture}
+  \caption{The de Rham sequence in three dimensions. Top: the continuous spaces linked by gradient, curl and
+    divergence; each operator maps onto the kernel of the next. Bottom: the lowest-order finite element spaces, linked
+    by incidence matrices: $\Mat D$ (edge voltage = difference of nodal values), $\Mat C$ (face flux = circulation of
+    edge voltages), $\Mat G$ (cell value = net flux out of the faces); $\Mat C\Mat D = 0$, $\Mat G\Mat C = 0$. The bottom row is exact in the same way as the top row, so the curl--curl
+    matrix has exactly the discrete gradients as its null space. The 2D version is \cref{fig:pm-derham}.}
+  \label{fig:f3-derham}
+\end{figure}
+
+What does this buy us? In the driven problem at $k_0 > 0$, a discrete gradient $\Mat D\vec\phi$ sees only the mass
+term $-k_0^2\epsr\Mat T$, so it is never resonant and cannot produce a spurious peak: it is the discrete version of
+Gauss's law being enforced through $k_0^2$. But as $k_0\to0$ this mass term vanishes, the matrix approaches $\Mat K$,
+which is singular on the whole gradient space, and the system becomes ill-conditioned. This is the low-frequency
+breakdown of \cref{sec:pm-lowf}, in three dimensions. With a direct solver it is harmless in the band of this chapter,
+far above the first cavity resonance of a few-centimetre structure; it would matter for a sweep that starts near DC,
+where a gauge or a potential formulation is needed.
+
+\subsection{The element matrices}
+
+On one tetrahedron of volume $V$ with constant material values, the weak form \eqref{eq:f3-a} restricted to the
+Whitney functions gives two $6\times6$ matrices, indexed by the local edges $e = (i,j)$ and $f = (k,l)$. The
+curl--curl matrix is immediate, because the curls are constant:
+\begin{equation}
+  K_{ef} = \int\curl\vec N_e\cdot\curl\vec N_f\,\dd V = 4V\,(\vec g_i\times\vec g_j)\cdot(\vec g_k\times\vec g_l) .
+  \label{eq:f3-K}
+\end{equation}
+The mass matrix needs the integral of a product of two linear functions. Expanding \cref{eq:f3-whitney},
+\[
+  \vec N_e\cdot\vec N_f = \lambda_i\lambda_k\,\vec g_j\cdot\vec g_l - \lambda_i\lambda_l\,\vec g_j\cdot\vec g_k
+  - \lambda_j\lambda_k\,\vec g_i\cdot\vec g_l + \lambda_j\lambda_l\,\vec g_i\cdot\vec g_k ,
+\]
+and the integrals of products of barycentric coordinates over a tetrahedron are $\int\lambda_a^2\,\dd V = V/10$ and
+$\int\lambda_a\lambda_b\,\dd V = V/20$ for $a\ne b$, that is $V(1+\delta_{ab})/20$ (the classical formula
+$\int\lambda_0^{\alpha_0}\cdots\lambda_3^{\alpha_3}\,\dd V = 6V\,\alpha_0!\cdots\alpha_3!/(\alpha_0+\dots+\alpha_3+3)!$).
+Hence
+\begin{equation}
+  T_{ef} = \frac{V}{20}\Bigl[(\vec g_j\cdot\vec g_l)(1+\delta_{ik}) - (\vec g_j\cdot\vec g_k)(1+\delta_{il})
+  - (\vec g_i\cdot\vec g_l)(1+\delta_{jk}) + (\vec g_i\cdot\vec g_k)(1+\delta_{jl})\Bigr] .
+  \label{eq:f3-T}
+\end{equation}
+Both are exact: no quadrature error enters. The element contribution to $a$ is $\mu_{\mathrm r}^{-1}\Mat K -
+k_0^2\epsr\Mat T$.
+
+\begin{example}[Element matrices of the corner tetrahedron]\label{ex:f3-elem}
+  For the tetrahedron of \cref{ex:f3-corner}, $V = 1/6$. For $e = f = (0,1)$: $\curl\vec N_{01} = (0,-2,2)$, so
+  $K_{ee} = \tfrac16\cdot8 = \tfrac43$. In \cref{eq:f3-T} with $i = k = 0$, $j = l = 1$, and $\vec g_1\cdot\vec g_1 =
+  1$, $\vec g_0\cdot\vec g_1 = -1$, $\vec g_0\cdot\vec g_0 = 3$:
+  \[
+    T_{ee} = \frac{1}{120}\bigl[1\cdot2 - (-1)\cdot1 - (-1)\cdot1 + 3\cdot2\bigr] = \frac{10}{120} = \frac{1}{12} .
+  \]
+  The script \code{ch07\_numbers.py} obtains, from the code's vectorised \code{element\_matrices}, in the edge order
+  $(01),(02),(03),(12),(13),(23)$,
+  \[
+    3\Mat K = \begin{pmatrix} 4&-2&-2&2&2&0\\ -2&4&-2&-2&0&2\\ -2&-2&4&0&-2&-2\\ 2&-2&0&2&0&0\\ 2&0&-2&0&2&0\\ 0&2&-2&0&0&2
+    \end{pmatrix},\qquad
+    60\Mat T = \begin{pmatrix} 5&2.5&2.5&0&0&0\\ 2.5&5&2.5&0&0&0\\ 2.5&2.5&5&0&0&0\\ 0&0&0&2&0.5&-0.5\\ 0&0&0&0.5&2&0.5\\
+    0&0&0&-0.5&0.5&2 \end{pmatrix},
+  \]
+  in agreement with the two hand values, and $\Mat T$ agrees with a degree-2 quadrature rule to $7\times10^{-18}$.
+  $\Mat T$ is positive definite (a mass matrix); $\Mat K$ is only semi-definite, of rank 3.
+\end{example}
+
+\begin{insummary}
+The Whitney function $\vec N_{ij} = \lambda_i\vec g_j - \lambda_j\vec g_i$ has unit line integral along its own edge,
+no tangential trace on the faces that do not contain the edge, the 2D Whitney function as trace on the faces that do,
+and a constant curl $2\vec g_i\times\vec g_j$. Its coefficient is the edge voltage. The discrete field is tangentially
+continuous with a free normal component, PEC means zeroing wall edges, and the discrete gradients are exactly the null
+space of the curl--curl matrix (de Rham). The element matrices are exact closed forms.
+\end{insummary}
+
+%======================================================================================================================
+\section{Assembly and orientation}
+\label{sec:f3-assembly}
+
+\subsection{One orientation per edge, without signs}
+
+A global edge function must mean the same thing in every tetrahedron that contains the edge: its voltage is measured
+from one fixed end to the other. Each tetrahedron, however, defines its local edge $(i,j)$ from its local node $i$ to
+its local node $j$, and two neighbours may disagree. General codes store a sign $\pm1$ per local edge and multiply the
+element matrices by it.
+
+The code avoids the bookkeeping with a simple trick. Every global edge is oriented from its lower to its higher global
+node number. Every tetrahedron stores its four nodes in increasing global order, so its local edge $(i,j)$ with $i<j$
+runs from the smaller to the larger global node: the local orientation \emph{is} the global one, in every tetrahedron,
+and no sign array exists. Sorting the nodes changes the orientation of the tetrahedron (the sign of its determinant),
+but none of the formulas \eqref{eq:f3-K} and \eqref{eq:f3-T} depends on it, since they use the volume $V = \abs{\det}/6$
+and the gradients, which are orientation-independent. The port mesh of \cref{ch:ports} is built from the same global
+nodes in the same increasing order, so a port edge and the 3D edge it lies on always agree: the 3D-to-port sign is
+$+1$.
+
+\subsection{Matrices per region, assembled once}
+
+The global matrices are sums of the element matrices over tetrahedra, as in two dimensions. Since the material values
+change with frequency (a dispersive $\epsr$, or simply $k_0^2$), the code assembles, once per mesh, one pair of real
+symmetric matrices per material region $r$,
+\[
+  \Mat K_r = \sum_{\text{tets in } r}\Mat K^{\text{tet}}, \qquad \Mat T_r = \sum_{\text{tets in } r}\Mat T^{\text{tet}},
+\]
+without any material factor, and forms at each frequency
+\begin{equation}
+  \Mat A_0(f) = \sum_r\Bigl[\mu_{\mathrm r}^{(r)}(f)^{-1}\,\Mat K_r - k_0^2\,\varepsilon_{\mathrm r}^{(r)}(f)\,\Mat T_r\Bigr] ,
+  \label{eq:f3-A0}
+\end{equation}
+restricted to the free edges, those not lying on a PEC face. A frequency sweep therefore re-assembles nothing: each
+new frequency costs a sparse matrix sum. Zero-thickness metal sheets inside the volume (a strip conductor) are handled
+the same way as PEC walls, by removing the edges that lie on them.
+
+\subsection{Size of the system}
+
+A tetrahedral mesh has about $1.2$ to $1.3$ edges per tetrahedron and about seven edges per node: the empty WR42 of
+check~6 at $h = \SI{0.4}{mm}$ has \num{100900} tetrahedra and \num{128029} edges. Removing the wall edges leaves
+\num{108305} unknowns. Each edge is coupled to the edges of the tetrahedra around it, about 15 non-zeros per row
+($13.9$ to $15.4$ on the meshes of check~6). The matrix is large and very sparse.
+
+\begin{insummary}
+Edges are oriented from the lower to the higher global node and tetrahedra store sorted nodes, so local and global
+orientations always agree, also on port faces. Real symmetric $\Mat K_r$, $\Mat T_r$ are assembled once per region;
+each frequency forms $\Mat A_0 = \sum_r(\mu_{\mathrm r}^{-1}\Mat K_r - k_0^2\epsr\Mat T_r)$ on the non-PEC edges, about
+15 non-zeros per row.
+\end{insummary}
+
+%======================================================================================================================
+\section{The waveport condition}
+\label{sec:f3-port}
+
+\subsection{The field on a port face}
+
+A port face is the entrance of an imagined semi-infinite uniform guide (\cref{sec:pm-port}). We attach to it a local
+frame whose unit vector $\zh$ points \emph{into} the device, so that the incident wave travels along $+\zh$; the outward
+normal of $\Omega$ on the face is then $\nv = -\zh$. Suppose for now that one mode travels in the feed and that every
+evanescent mode excited by the device has decayed before reaching the face. Then, as in \cref{eq:pm-portfield}, the
+transverse fields on the face are
+\begin{equation}
+  \Ev_t = (a + b)\,\vec e, \qquad \Hv_t = (a - b)\,\vec h ,
+  \label{eq:f3-portfield}
+\end{equation}
+where $(\vec e,\vec h)$ is the mode normalised to carry \SI{1}{W} (\cref{sec:pm-norm}), $a$ the known incident amplitude
+and $b$ the unknown outgoing one. The magnetic field of the outgoing wave has the opposite sign because that wave
+carries power the other way.
+
+The 3D unknowns determine the total amplitude $c = a + b$. By the unconjugated orthogonality of the modes
+(\cref{sec:pm-orth}), the amplitude of mode $m$ in any transverse field on the face is
+\begin{equation}
+  c = \frac{1}{N}\int_{\text{port}}(\Ev_t\times\vec h)\cdot\zh\,\dd A, \qquad N = \int_{\text{port}}(\vec e\times\vec
+  h)\cdot\zh\,\dd A ,
+  \label{eq:f3-c}
+\end{equation}
+and $N = 2$ for a lossless travelling one-watt mode. For the discrete field \eqref{eq:f3-expansion} the integral is
+linear in the edge voltages: only the port edges contribute (property 2), and
+\begin{equation}
+  c = \frac{\vec u\cdot\vec x}{N}, \qquad u_e = \int_{\text{port}}(\vec N_e\times\vec h)\cdot\zh\,\dd A ,
+  \label{eq:f3-u}
+\end{equation}
+with one entry $u_e$ per port edge: the vector \code{u\_vector} of \cref{ch:ports}. Once $c$ is known, so are $b = c -
+a$ and the magnetic field on the face,
+\begin{equation}
+  \Hv_t = (a - b)\,\vec h = (2a - c)\,\vec h .
+  \label{eq:f3-Hport}
+\end{equation}
+The magnetic field on the port, which is what the boundary term of the weak form needs, is therefore a known
+function of the unknowns plus a known source.
+
+\subsection{The boundary term, step by step}
+
+On the port face the boundary term of \cref{eq:f3-weak} is $-\jj\omega\mu_0\int(\nv\times\Hv)\cdot\vec F\,\dd A$.
+Three small steps turn it into something we can assemble.
+
+First, the normal. With $\nv = -\zh$ and only the transverse part of $\Hv$ entering a cross product with a normal,
+$(\nv\times\Hv)\cdot\vec F = -(\zh\times\Hv_t)\cdot\vec F$.
+
+Second, rotate the triple product: $(\zh\times\Hv_t)\cdot\vec F = \zh\cdot(\Hv_t\times\vec F) = -(\vec F\times\Hv_t)
+\cdot\zh$. Together with the first step, $(\nv\times\Hv)\cdot\vec F = (\vec F\times\Hv_t)\cdot\zh$.
+
+Third, insert \cref{eq:f3-Hport}. For a test field $\vec F = \sum_ey_e\vec N_e$ with coefficients $\vec y$,
+\[
+  \int_{\text{port}}(\vec F\times\Hv_t)\cdot\zh\,\dd A = (2a - c)\sum_ey_e\int(\vec N_e\times\vec h)\cdot\zh\,\dd A = (2a -
+  c)\,(\vec u\cdot\vec y) .
+\]
+So the port contributes $-\jj\omega\mu_0(2a - c)(\vec u\cdot\vec y)$ to the weak form. Replace $c$ by $\vec u\cdot\vec
+x/N$ and separate what depends on the unknowns from what does not:
+\begin{equation}
+  -\jj\omega\mu_0\int_{\text{port}}(\nv\times\Hv)\cdot\vec F\,\dd A = \frac{\jj\omega\mu_0}{N}\,(\vec u\cdot\vec
+  x)(\vec u\cdot\vec y) - 2\jj\omega\mu_0\,a\,(\vec u\cdot\vec y) .
+  \label{eq:f3-portterm}
+\end{equation}
+The first term is bilinear in field and test field and goes to the matrix; the second is known and goes to the
+right-hand side. Requiring the weak form for every test field, that is for every $\vec y$, gives the discrete system
+\begin{equation}
+  \boxed{\;\Bigl(\Mat A_0 + \sum_m\frac{\jj\omega\mu_0}{N_m}\,\vec u_m\vec u_m^\T\Bigr)\vec x
+  = 2\jj\omega\mu_0\sum_ma_m\,\vec u_m ,\;}
+  \label{eq:f3-system}
+\end{equation}
+with one term per port mode $m$ (several ports, or several modes per port, simply add up, thanks to the orthogonality
+of the modes).
+
+Each port adds a \emph{rank-one} block, the outer product $\vec u_m\vec u_m^\T$, which couples every pair of edges of
+that port face: the port condition is non-local on the face, because the projection \eqref{eq:f3-c} is an integral
+over the whole face. Read physically, the block makes the face transparent to an outgoing wave of the shape of the
+mode: for such a wave the boundary integral is exactly what the semi-infinite guide would produce. The right-hand side
+injects the incident wave. The factor 2 is the classical one of an incident wave on a matched termination: of the
+field $2a\vec h$ that would appear for $c = 0$, half is the incident wave's own magnetic field and half that of its
+mirror image.
+
+\subsection{The bordered system}
+
+Assembling $\vec u_m\vec u_m^\T$ as it stands would add a dense block of size (port edges)$^2$ to the sparse matrix: for
+a port face with 300 edges, \num{90000} entries, which spoils the sparsity that the direct solver relies on. The code
+keeps the amplitude $c_m$ as an extra unknown instead, with its own equation $N_mc_m = \vec u_m\cdot\vec x$. Multiplying
+that equation by $-\jj\omega\mu_0$ (to keep the matrix symmetric) and writing $\Mat U$ for the matrix whose columns are
+the $\vec u_m$, the system becomes
+\begin{equation}
+  \begin{pmatrix} \Mat A_0 & \jj\omega\mu_0\Mat U\\ \jj\omega\mu_0\Mat U^\T & -\jj\omega\mu_0\,\mathrm{diag}(N_m)
+  \end{pmatrix}\begin{pmatrix}\vec x\\ \vec c\end{pmatrix} = \begin{pmatrix}2\jj\omega\mu_0\Mat U\vec a\\ \vec
+  0\end{pmatrix} .
+  \label{eq:f3-bordered}
+\end{equation}
+The second block row gives $\vec c = \mathrm{diag}(N_m)^{-1}\Mat U^\T\vec x$; substituting into the first row gives back
+$\Mat A_0\vec x + \jj\omega\mu_0\sum_m\vec u_m(\vec u_m\cdot\vec x)/N_m = 2\jj\omega\mu_0\Mat U\vec a$, which is
+\cref{eq:f3-system}. The bordered matrix (\cref{fig:f3-bordered}) is sparse except for one row and one column per port
+mode, is still complex symmetric, and returns the amplitudes $c_m$ directly as its last unknowns.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=0.9]
+    \fill[sgray!8] (0,0.6) rectangle (5,5.6);
+    \draw (0,0) rectangle (5.6,5.6);
+    \draw[sgray] (5,0) -- (5,5.6) (0,0.6) -- (5.6,0.6);
+    \foreach \i in {0,...,24} {
+      \fill[sblue] ({0.1+0.2*\i},{5.5-0.2*\i}) circle (0.045);
+      \foreach \d in {1,2,4} {
+        \pgfmathsetmacro{\xx}{0.1+0.2*(\i+\d)}
+        \ifdim \xx pt < 5pt
+          \fill[sblue!70] (\xx,{5.5-0.2*\i}) circle (0.035);
+          \fill[sblue!70] ({0.1+0.2*\i},{5.5-0.2*(\i+\d)}) circle (0.035);
+        \fi
+      }
+    }
+    \foreach \i in {0,1,2,3} {\fill[sred] (5.15,{5.5-0.2*\i}) circle (0.045); \fill[sred] ({0.1+0.2*\i},0.45) circle (0.045);}
+    \foreach \i in {21,22,23,24} {\fill[sorange!90!black] (5.45,{5.5-0.2*\i}) circle (0.045); \fill[sorange!90!black] ({0.1+0.2*\i},0.15) circle (0.045);}
+    \fill[sred] (5.15,0.45) circle (0.05); \fill[sorange!90!black] (5.45,0.15) circle (0.05);
+    \node[font=\small] at (1.0,1.6) {$\Mat A_0$};
+    \node[font=\scriptsize, anchor=west, align=left] at (5.9,5.0) {column $\jj\omega\mu_0\vec u_1$:\\ edges of port 1};
+    \node[font=\scriptsize, anchor=west, align=left] at (5.9,1.6) {column $\jj\omega\mu_0\vec u_2$:\\ edges of port 2};
+    \node[font=\scriptsize, anchor=west, align=left] at (5.9,0.3) {corner: $-\jj\omega\mu_0\,\mathrm{diag}(N_1,N_2)$};
+    \node[font=\scriptsize, anchor=north, align=center] at (2.5,-0.05) {rows $\jj\omega\mu_0\vec u_1^\T$, $\jj\omega\mu_0\vec u_2^\T$};
+    \draw[sgray, -{Stealth[length=1.5mm]}] (5.88,0.3) -- (5.55,0.2);
+    \draw[sgray, -{Stealth[length=1.5mm]}] (5.88,5.0) -- (5.25,5.2);
+    \draw[sgray, -{Stealth[length=1.5mm]}] (5.88,1.6) -- (5.52,1.0);
+  \end{tikzpicture}
+  \caption{Structure of the bordered matrix \eqref{eq:f3-bordered} for a two-port problem (schematic). The sparse
+    curl--curl minus mass block $\Mat A_0$ (blue) is bordered by one column and one row per port mode, non-zero only on
+    the edges of that port face, and a diagonal corner. The matrix is complex symmetric. Eliminating the border would
+    put a dense block $\vec u_m\vec u_m^\T$ on each port face.}
+  \label{fig:f3-bordered}
+\end{figure}
+
+\subsection{Reading the scattering matrix}
+
+Drive port mode $q$ with $a_q = 1$ and all other incident amplitudes zero, solve, and read the amplitudes $c_m$ from
+the last unknowns. At the driven port the outgoing wave is $b_q = c_q - 1$; at every other port it is $b_m = c_m$. So
+\begin{equation}
+  \boxed{\;S_{mq} = c_m - \delta_{mq}\qquad\text{(for } a_q = 1\text{)}.\;}
+  \label{eq:f3-S}
+\end{equation}
+All excitations share the same matrix and differ only in the right-hand side. One sparse LU factorisation per
+frequency therefore serves all ports: the right-hand sides of \cref{eq:f3-bordered} for $q = 1,\dots,P$ are the
+columns of one matrix, and the solve costs a few forward and back substitutions more.
+
+Three properties of the result come from the port modes of \cref{ch:ports}. Because every mode carries one watt, $a$
+and $b$ are power waves and $\abs{S_{mq}}^2$ is a fraction of power; the S-parameters are referenced to each mode's
+own impedance, and can be renormalised to \SI{50}{\ohm} when a line impedance is defined. The \emph{phase} of $S_{mq}$
+depends on the phase of each mode, which the code fixes with the user's integration line (voltage real and positive,
+\cref{sec:pm-norm}). And the formula is exact only if the field reaching the face is a single mode: evanescent modes
+excited by the device must have decayed. For WR42 at \SI{20}{GHz} the slowest one, TE$_{20}$, decays by a factor $\ee$
+every \SI{2.4}{mm} (\cref{ex:pm-evanescent}), so ports are placed about a centimetre from a discontinuity, or kept with
+more than one mode (\code{n\_modes} of a \code{Port}).
+
+\begin{example}[An empty WR42 section by hand]\label{ex:f3-empty}
+  Consider the empty WR42 section of check~6, $L = \SI{30}{mm}$, at \SI{20}{GHz}. The vacuum wavenumber is $k_0 =
+  2\pi f/c_0 = \SI{419.17}{rad/m}$ and the TE$_{10}$ cut-off wavenumber $k_c = \pi/a = \SI{294.49}{rad/m}$ (cut-off
+  frequency \SI{14.05}{GHz}), so
+  \[
+    \beta = \sqrt{k_0^2 - k_c^2} = \SI{298.30}{rad/m}, \qquad \lambda_g = 2\pi/\beta = \SI{21.06}{mm}
+  \]
+  (against $\lambda_0 = \SI{14.99}{mm}$ in free space). The exact field inside is the TE$_{10}$ wave
+  $\Ev = \vec e\,\ee^{-\jj\beta z}$ that enters at port~1. At port~1, $a_1 = 1$ and nothing is reflected, so $c_1 = 1$
+  and $S_{11} = 0$. At port~2 the local $\zh$ points in the global $-z$ direction, into the device; the wave leaving
+  through it is \enquote{outgoing} there, with amplitude $b_2 = \ee^{-\jj\beta L}$, provided that the two modes have
+  the same global orientation, which the integration lines ensure when both run upwards (along $+y$). Hence
+  \[
+    S_{21} = \ee^{-\jj\beta L}, \qquad \beta L = \SI{8.949}{rad} = \ang{512.7}, \qquad S_{21} = -0.889 - 0.458\jj ,
+  \]
+  a phase of $-\ang{152.7}$ modulo $\ang{360}$. The guide is one and a half guide wavelengths long. Over the WR42 band
+  the electrical length $\beta L$ varies from \SI{7.07}{rad} at \SI{18}{GHz} to \SI{13.76}{rad} at \SI{26}{GHz}. The
+  numbers come from \code{book/scripts/ch07\_numbers.py}; check~6 compares the computed $S_{21}$ with
+  $\ee^{-\jj\beta L}$ as a complex number.
+\end{example}
+
+\begin{insummary}
+On a port face $\Ev_t = (a+b)\vec e$, $\Hv_t = (2a - c)\vec h$ with $c = \vec u\cdot\vec x/N$. The boundary term becomes
+a rank-one block $(\jj\omega\mu_0/N)\vec u\vec u^\T$ in the matrix and $2\jj\omega\mu_0a\,\vec u$ on the right. The code
+keeps $c$ as an extra unknown (a bordered, still symmetric, sparse matrix). With $a_q = 1$, $S_{mq} = c_m -
+\delta_{mq}$; one factorisation serves all ports. Phases follow the integration lines; ports must sit where evanescent
+modes have decayed.
+\end{insummary}
+
+%======================================================================================================================
+\section{A complex symmetric matrix, and what it can and cannot tell us}
+\label{sec:f3-sym}
+
+\subsection{Symmetric, not Hermitian}
+
+Every block of \cref{eq:f3-bordered} is symmetric. $\Mat K_r$ and $\Mat T_r$ are real symmetric; the material values
+multiply them as complex scalars, so a lossy dielectric gives a complex but still symmetric $\Mat A_0$; the border is
+$\jj\omega\mu_0\Mat U$ and its transpose; the corner is diagonal. So
+\[
+  \Mat A^\T = \Mat A, \qquad\text{but}\qquad \Mat A^{\mathsf H}\ne\Mat A .
+\]
+The matrix is not Hermitian, and it is not definite either: $\Mat K - k_0^2\Mat T$ has negative eigenvalues as soon as
+$k_0$ exceeds the first cavity resonance of the structure. Cholesky factorisation is therefore not available, and the
+code uses a general sparse LU (\cref{sec:f3-solve}). The symmetry has two consequences that hold on every mesh, to
+round-off. We derive both, with the dense form \eqref{eq:f3-system}, $\Mat A = \Mat A_0 + \jj\omega\mu_0\sum_m\vec
+u_m\vec u_m^\T/N_m$.
+
+\subsection{Reciprocity on every mesh}
+
+Drive port $q$ with $a_q = 1$. The solution is $\vec x_q = \Mat A^{-1}(2\jj\omega\mu_0\vec u_q)$, and the amplitude
+read at port $m$ is
+\[
+  S_{mq} + \delta_{mq} = c_m = \frac{\vec u_m^\T\vec x_q}{N_m} = \frac{2\jj\omega\mu_0}{N_m}\,\vec u_m^\T\Mat A^{-1}\vec u_q .
+\]
+The inverse of a symmetric matrix is symmetric, so $\vec u_m^\T\Mat A^{-1}\vec u_q = \vec u_q^\T\Mat A^{-1}\vec u_m$.
+If the two norms are equal ($N_m = N_q = 2$ for lossless travelling one-watt modes),
+\begin{equation}
+  S_{mq} = S_{qm} .
+  \label{eq:f3-recip}
+\end{equation}
+This is the discrete form of the Lorentz reciprocity theorem. It holds on any mesh, however coarse, and also with
+lossy dielectrics, because nothing in the argument used real material values. Check~7 measures $\abs{\Mat S - \Mat
+S^\T}$ at the level of $10^{-14}$.
+
+\subsection{Exact energy conservation for lossless structures}
+
+Now let the materials be lossless ($\Mat A_0$ real) and the port modes lossless and travelling ($\vec u_m$ real, $N_m =
+2$). Multiply the equation $\Mat A\vec x = \vec r$, with $\vec r = 2\jj\omega\mu_0\sum_ma_m\vec u_m$, on the left by
+$\vec x^{\mathsf H}$, the conjugate transpose of the solution, and look at both sides.
+
+On the left, $\vec x^{\mathsf H}\Mat A_0\vec x$ is real, because $\Mat A_0$ is real symmetric. The port part,
+using $\vec u_m^\T\vec x = N_mc_m$, is
+\[
+  \jj\omega\mu_0\sum_m\frac{\abs{\vec u_m^\T\vec x}^2}{N_m} = \jj\omega\mu_0\sum_mN_m\abs{c_m}^2 .
+\]
+On the right, $\vec x^{\mathsf H}\vec u_m = \overline{\vec u_m^\T\vec x} = N_m\bar c_m$, so
+\[
+  \vec x^{\mathsf H}\vec r = 2\jj\omega\mu_0\sum_ma_mN_m\bar c_m .
+\]
+
+Take imaginary parts and divide by $\omega\mu_0N_m = 2\omega\mu_0$:
+\[
+  \sum_m\abs{c_m}^2 = 2\Real\sum_ma_m\bar c_m .
+\]
+With $b_m = c_m - a_m$, $\abs{b_m}^2 = \abs{c_m}^2 - 2\Real(a_m\bar c_m) + \abs{a_m}^2$, and summing,
+\begin{equation}
+  \sum_m\abs{b_m}^2 = \sum_m\abs{a_m}^2 .
+  \label{eq:f3-energy}
+\end{equation}
+The outgoing power equals the incoming power, for every combination of incident waves: $\Mat S$ is unitary, $\Mat
+S^{\mathsf H}\Mat S = \Mat I$, on every mesh. Check~7 measures $\abs{\Mat S^{\mathsf H}\Mat S - \Mat I}$ at
+$3\times10^{-14}$ on a deliberately asymmetric two-port and on a three-port tee.
+
+These are tests of the implementation (a wrong sign in one block, a non-symmetric assembly, a port vector computed
+with the wrong field, a solver failure would all break them), not of accuracy. A mesh so coarse that the answer is
+wrong by 50\,\% still gives a perfectly unitary and symmetric $\Mat S$. Accuracy is measured only against exact answers.
+
+\subsection{The trap: a wrong sign of time gives \texorpdfstring{$\overline{\Mat S}$}{conj(S)}}
+
+The independent review of the code (\code{PLAN.md}, 15 December) pointed out a weakness of unitarity and reciprocity
+tests that deserves a subsection of its own. Suppose the port term had been written with the wrong sign, as would happen
+if part of the derivation were taken from a text that uses the physicist's $\ee^{-\jj\omega t}$ (equivalently
+$\ee^{-\mathrm i\omega t}$, with $\mathrm i\to-\jj$; \cref{ch:si}). The system would read
+\[
+  \Bigl(\Mat A_0 - \sum_m\frac{\jj\omega\mu_0}{N_m}\vec u_m\vec u_m^\T\Bigr)\vec x' = -2\jj\omega\mu_0\sum_ma_m\vec u_m .
+\]
+For a lossless structure, $\Mat A_0$, $\vec u_m$ and $N_m$ are real, so this system is the complex conjugate of the
+correct one (for real $a_m$). Its solution is $\vec x' = \bar{\vec x}$, its amplitudes $\bar c_m$, and its scattering
+matrix
+\begin{equation}
+  \Mat S' = \overline{\Mat S} .
+  \label{eq:f3-conj}
+\end{equation}
+The conjugate of a unitary symmetric matrix is unitary and symmetric. It has the same magnitudes: $\abs{S'_{mq}} =
+\abs{S_{mq}}$. Every test based on energy, reciprocity, passivity or $\abs{S}$ passes. The only difference is the sign of
+every phase.
+
+The book script \code{ch07\_slab.py} makes the experiment on the slab of check~8 at \SI{20}{GHz} ($h = \SI{0.6}{mm}$,
+\num{14113} edges), by flipping the sign of the border, the corner and the right-hand side of the assembled system:
+\begin{center}
+  \small
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    & correct sign & flipped sign\\
+    \midrule
+    $\abs{\Mat S^{\mathsf H}\Mat S - \Mat I}$ & $5.0\times10^{-15}$ & $5.0\times10^{-15}$\\
+    $\abs{\Mat S - \Mat S^\T}$ & $2.8\times10^{-15}$ & $2.8\times10^{-15}$\\
+    $\abs{S_{11} - S_{11}^{\text{exact}}}$ & $1.05\times10^{-2}$ & $0.85$\\
+    $\abs{S_{21} - S_{21}^{\text{exact}}}$ & $1.05\times10^{-2}$ & $1.14$\\
+    \bottomrule
+  \end{tabular}
+\end{center}
+and the flipped $\Mat S'$ equals $\overline{\Mat S}$ exactly (difference $0$). The review made the same point on an
+independent 2D implementation of the port term, and the 3D solver was then run on the review's own geometry (WR42 with
+an $\epsr = 2.5$ section at \SI{20}{GHz}): it converges to $\Mat S$, with errors of $2.2\times10^{-3}$ and
+$8.1\times10^{-3}$, and not to $\overline{\Mat S}$, from which it differs by $0.57$ and $1.88$ (\code{RESULTS.md}).
+
+The lesson is a rule of the project: \emph{only a comparison of phases tests the time convention}. Checks 6 and 8
+compare complex S-parameters with exact references, and they are the tests of $\ee^{+\jj\omega t}$; check~7 is not.
+For the empty guide, $\overline{S_{21}} = \ee^{+\jj\beta L}$ misses the reference by $\abs{2\sin\beta L}$, which is $0.92$ at
+\SI{20}{GHz} for $L = \SI{30}{mm}$ and reaches $2$ in the band (\cref{fig:f3-empty}), against a discretisation error
+below $10^{-2}$. One caution: at the frequencies where $\beta L$ is a multiple of $\pi$ (about \SI{20.5}{} and
+\SI{24.4}{GHz} here), $\ee^{\pm\jj\beta L}$ coincide, and a test at those frequencies alone would miss the sign
+error (\cref{exer:f3-conj}). The checks use five frequencies across the band.
+
+\subsection{Lossy ports}
+
+If a port's own medium is lossy, its mode has a complex norm $N_m$ and the modes are not power-orthogonal. The
+reciprocity argument then gives $N_mS_{mq} = N_qS_{qm}$, which is symmetry of $\Mat S$ only between ports with equal
+norms, and the amplitudes are pseudo-waves in the sense of \textcite{MarksWilliams1992} rather than power waves.
+Statements about unitarity and passivity apply to lossless ports only. The checks of this chapter use lossless ports.
+
+\begin{insummary}
+The matrix is complex symmetric, not Hermitian and not definite: general sparse LU. Symmetry gives $\Mat S = \Mat
+S^\T$ on every mesh, with or without loss; for lossless structures the imaginary part of $\vec x^{\mathsf H}\Mat A\vec
+x$ gives $\sum\abs b^2 = \sum\abs a^2$, so $\Mat S$ is unitary on every mesh. These test the implementation, not
+accuracy. A wrong sign of the port term returns exactly $\overline{\Mat S}$, which passes them all; only phase
+comparisons (checks 6 and 8) test the time convention.
+\end{insummary}
+
+%======================================================================================================================
+\section{Imperfect metal walls: the surface impedance}
+\label{sec:f3-zs}
+
+\subsection{The difficulty}
+
+Real walls are copper or aluminium, not perfect conductors, and their losses set the insertion loss of a waveguide
+component and part of the loss of a board. \Cref{ch:skin} computed such losses in a cross-section by meshing the
+inside of the conductors. In three dimensions this is out of the question: the current flows in a skin layer of
+thickness
+\[
+  \delta = \sqrt{\frac{2}{\omega\mu_0\sigma}} ,
+\]
+which for copper ($\sigma = \SI{5.8e7}{S/m}$) at \SI{20}{GHz} is \SI{0.47}{\micro m}, and for aluminium ($\sigma =
+\SI{3.8e7}{S/m}$) \SI{0.58}{\micro m}, inside walls that enclose a guide of \SI{10}{mm}. Resolving it would need
+elements four orders of magnitude smaller than in the air. Fortunately, inside such a thin layer the field always has
+the same shape, and the layer can be replaced by a boundary condition (\cref{fig:f3-skin}).
+
+\subsection{The one-dimensional wave in the metal}
+
+In a good conductor, $\sigma\gg\omega\varepsilon_0$, and Ampère's law reduces to $\curl\Hv = \sigma\Ev$. Just below the
+surface, the field varies much faster along the inward normal than along the surface (over $\delta$ instead of over a
+wavelength in the air), so locally it is a plane wave travelling straight into the metal. Let $d$ be the depth below the
+surface. Combining Faraday's law with this Ampère's law, as in \cref{sec:f3-strong} but with $\jj\omega\varepsilon_0\epsr$
+replaced by $\sigma$, gives for a tangential component
+\[
+  \frac{\dd^2E}{\dd d^2} = \jj\omega\mu_0\sigma\,E ,
+\]
+whose solutions are $\ee^{\mp\jj k_md}$ with $k_m^2 = -\jj\omega\mu_0\sigma$. The square root is
+\[
+  k_m = \sqrt{\omega\mu_0\sigma}\,\ee^{-\jj\pi/4} = \sqrt{\frac{\omega\mu_0\sigma}{2}}\,(1-\jj) = \frac{1-\jj}{\delta} ,
+\]
+the root for which $\ee^{-\jj k_md} = \ee^{-\jj d/\delta}\,\ee^{-d/\delta}$ decays into the metal. The ratio of $E$ to $H$
+in this wave, its wave impedance, is $\omega\mu_0/k_m$ (as for any plane wave, $\eta = \omega\mu/k$):
+\[
+  Z_s = \frac{\omega\mu_0}{k_m} = \frac{\omega\mu_0\delta}{1-\jj} = \frac{\omega\mu_0\delta}{2}\,(1+\jj)
+  = \frac{1+\jj}{\sigma\delta} ,
+\]
+using $\omega\mu_0\delta^2 = 2/\sigma$. This is the \emph{surface impedance},
+\begin{equation}
+  \boxed{\;Z_s = (1+\jj)R_s, \qquad R_s = \frac{1}{\sigma\delta} = \sqrt{\frac{\omega\mu_0}{2\sigma}} .\;}
+  \label{eq:f3-Zs}
+\end{equation}
+For copper at \SI{20}{GHz}, $R_s = \SI{0.0369}{\ohm}$; for aluminium \SI{0.0456}{\ohm}. Compared with $\eta_0 =
+\SI{377}{\ohm}$ this is tiny, $\abs{Z_s}/\eta_0 = 1.4\times10^{-4}$ for copper: the wall is almost a perfect conductor.
+Note the sign of the imaginary part: with $\ee^{+\jj\omega t}$ the surface reactance is positive, inductive, as the
+reactance $\omega L_s$ of a surface inductance must be. With $\ee^{-\mathrm i\omega t}$ one would write $(1-\mathrm
+i)R_s$; the sign is another convention test.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.1]
+    \fill[conductor!25] (0,-2.2) rectangle (7.5,0);
+    \shade[top color=conductor!70, bottom color=conductor!25] (0,-0.7) rectangle (7.5,0);
+    \fill[dielectric] (0,0) rectangle (7.5,1.6);
+    \draw[thick] (0,0) -- (7.5,0);
+    \node[font=\scriptsize] at (6.2,1.25) {air, $\Omega$};
+    \node[font=\scriptsize] at (6.2,-1.6) {metal, $\sigma$};
+    % decaying current density profile
+    \draw[sred, thick, domain=0:2.1, samples=60, smooth, variable=\d] plot ({1.2+1.6*exp(-\d/0.35)*cos(deg(\d/0.35))}, {-\d});
+    \draw[sgray] (1.2,0) -- (1.2,-2.15);
+    \node[font=\scriptsize, sred, anchor=west] at (1.6,-1.25) {$\Real J(d)\propto\ee^{-d/\delta}\cos(d/\delta)$};
+    \draw[<->] (0.35,0) -- (0.35,-0.7) node[midway, left, font=\scriptsize] {$\delta$};
+    % normal
+    \draw[sblue, thick, -{Stealth[length=2mm]}] (5.2,0) -- (5.2,-0.9) node[right, font=\scriptsize] {$\nv$ (out of $\Omega$)};
+    \draw[sblue, -{Stealth[length=1.6mm]}] (5.8,0.05) -- (5.8,0.75) node[right, font=\scriptsize] {$\nv_m = -\nv$};
+    % tangential fields
+    \draw[sgreen!60!black, very thick, -{Stealth[length=2mm]}] (2.6,0.35) -- (3.9,0.35) node[above, font=\scriptsize] {$\Ev_t$};
+    \node[font=\scriptsize, sgreen!50!black, anchor=west] at (2.4,1.1) {$\nv\times\Ev = Z_s\Hv_t$};
+  \end{tikzpicture}
+  \caption{A metal wall seen by the surface-impedance condition. The current is confined to a skin layer of thickness
+    $\delta$ (\SI{0.47}{\micro m} for copper at \SI{20}{GHz}; not to scale), in which the field is a plane wave going
+    straight into the metal, decaying and turning in phase with depth (red). Solving that one-dimensional problem once
+    replaces the metal by a relation between the tangential fields on the surface. The normal $\nv$ of the code points
+    out of the air, into the metal.}
+  \label{fig:f3-skin}
+\end{figure}
+
+\subsection{The boundary condition}
+
+Let $\nv$ be the outward normal of the air domain, pointing into the metal: the direction in which the 1D wave
+travels. For a plane wave travelling along $\nv$, the magnetic field is $\Hv = \nv\times\Ev/Z_s$ (wave impedance $Z_s$,
+$\Ev$, $\Hv$, $\nv$ a right-handed triple). Taking $\nv\times$ of both sides and using $\nv\times(\nv\times\Ev) =
+-\Ev_t$,
+\begin{equation}
+  \nv\times\Hv = -\frac{\Ev_t}{Z_s}, \qquad\text{equivalently}\qquad \nv\times\Ev = Z_s\Hv_t
+  \qquad(\nv\text{ out of the air}) .
+  \label{eq:f3-leontovich}
+\end{equation}
+This is the \emph{surface-impedance} or \emph{Leontovich} condition. Textbooks often write it with the normal
+$\nv_m = -\nv$ pointing out of the metal, as $\Ev_t = Z_s\,\nv_m\times\Hv$; only the sign convention of the normal
+differs. Read with the surface current $\Jv_s = \nv_m\times\Hv$, it says $\Ev_t = Z_s\Jv_s$: an Ohm's law for the wall.
+The time-averaged power absorbed per unit area is $\tfrac12\Real(\Ev_t\times\Hv^*)\cdot\nv = \tfrac12R_s\abs{\Hv_t}^2$.
+
+The condition is accurate when the metal is a good conductor ($\sigma\gg\omega\varepsilon_0$), much thicker than
+$\delta$, and smooth with radii of curvature much larger than $\delta$ \parencite{Senior1960}. Walls of a millimetre
+satisfy all three by a wide margin. The last one is the first to fail on printed circuit boards, whose copper is rough
+on the micrometre scale; roughness models such as that of \textcite{Huray2010} multiply $R_s$ for that reason.
+
+\subsection{The boundary term, and a surface mass matrix}
+
+Substitute \cref{eq:f3-leontovich} into the boundary term of the weak form \eqref{eq:f3-weak}:
+\begin{equation}
+  -\jj\omega\mu_0\oint_{\text{walls}}(\nv\times\Hv)\cdot\vec F\,\dd S = \frac{\jj\omega\mu_0}{Z_s}\oint_{\text{walls}}\Ev_t
+  \cdot\vec F_t\,\dd S .
+  \label{eq:f3-zsterm}
+\end{equation}
+Like PMC, the condition is natural: it enters through the boundary integral, and the edges on an impedance wall stay
+free unknowns. (An edge shared with a PEC face, for example where a lossy wall meets a PEC symmetry plane, is PEC; the
+essential condition wins.)
+
+To discretise the right-hand side we only need the tangential traces of the Whitney functions on a boundary triangle.
+By properties 2 and 3 of \cref{sec:f3-nedelec}, only the three edges of the triangle have a non-zero trace there, and it
+is the 2D Whitney function of the triangle. The integral is therefore a $3\times3$ edge mass matrix per wall
+triangle, the 2D analogue of \cref{eq:f3-T} with the area $A$ and $\int\lambda_a\lambda_b\,\dd A = A(1+\delta_{ab})/12$:
+\begin{equation}
+  M_{ef} = \frac{A}{12}\Bigl[(\vec g_j\cdot\vec g_l)(1+\delta_{ik}) - (\vec g_j\cdot\vec g_k)(1+\delta_{il})
+  - (\vec g_i\cdot\vec g_l)(1+\delta_{jk}) + (\vec g_i\cdot\vec g_k)(1+\delta_{jl})\Bigr] ,
+  \label{eq:f3-M}
+\end{equation}
+with the in-plane gradients of the triangle's barycentric coordinates. The code assembles a real symmetric $\Mat M_w$
+once per wall and adds $(\jj\omega\mu_0/Z_s(f))\,\Mat M_w$ to $\Mat A_0$ at each frequency. The matrix stays complex
+symmetric, so reciprocity still holds on every mesh.
+
+How large is the new term? A curl--curl entry of an element of size $h$ scales like $1/h$ (volume $h^3$ times curl
+squared $h^{-4}$); a wall mass entry like $\omega\mu_0/\abs{Z_s}$ (area $h^2$ times $h^{-2}$). Their ratio,
+$(\omega\mu_0/\abs{Z_s})\,h$, is about \num{1500} for copper at \SI{20}{GHz} and $h = \SI{0.5}{mm}$. The wall term
+dominates the wall rows and acts as a penalty that keeps $\Ev_t$ small; as $Z_s\to0$ it recovers the PEC condition
+(check~16.2). A direct solver is not disturbed by it.
+
+\subsection{Energy balance and passivity}
+
+Repeat the computation of \cref{sec:f3-sym} with the wall term. The new contribution to $\vec x^{\mathsf H}\Mat A\vec x$
+is $(\jj\omega\mu_0/Z_s)\,\vec x^{\mathsf H}\Mat M_w\vec x$, with $q = \vec x^{\mathsf H}\Mat M_w\vec x\ge0$ real. Since
+\[
+  \frac{\jj}{Z_s} = \frac{\jj\,\bar Z_s}{\abs{Z_s}^2} = \frac{X_s + \jj R_s}{\abs{Z_s}^2} \qquad(Z_s = R_s + \jj X_s),
+\]
+its imaginary part is $\omega\mu_0R_sq/\abs{Z_s}^2$. Carrying it through the same steps gives
+\begin{equation}
+  \sum_m\abs{a_m}^2 - \sum_m\abs{b_m}^2 = \frac{R_s}{2\abs{Z_s}^2}\,\vec x^{\mathsf H}\Mat M_w\vec x
+  = \frac12R_s\oint_{\text{walls}}\Bigl\lvert\frac{\Ev_t}{Z_s}\Bigr\rvert^2\dd S ,
+  \label{eq:f3-wallloss}
+\end{equation}
+the discrete statement \enquote{incident minus outgoing power equals the power absorbed by the walls} (with
+$\abs{\Hv_t} = \abs{\Ev_t}/\abs{Z_s}$ on the wall). It holds to round-off on every mesh, and it proves passivity: the
+largest singular value of $\Mat S$ is at most $1$. The code evaluates the right-hand side
+(\code{Solution.wall\_loss}), and check~16.4 compares it with $1 - \sum_m\abs{S_{mq}}^2$: $1.3\times10^{-11}$.
+
+\subsection{Port modes on a lossy guide}
+
+A port whose rim touches a lossy wall should, strictly, use the mode of the lossy guide. The code keeps the PEC mode:
+the 2D mode solve treats the rim edges as PEC, while in 3D those edges are free. The exact lossy mode differs from the
+PEC mode by a relative amount of order $\abs{Z_s}/\eta_0\approx10^{-4}$ near the walls. The neglected effects are a
+spurious reflection of that order (measured: $\abs{\Delta S_{11}}\le4\times10^{-5}$ in check~16) against a wall loss of
+order $10^{-3}$ of the power. The S-parameters then refer to power waves on the PEC modes, the usual convention for metal
+waveguide ports.
+
+\subsection{The power-loss method}
+
+Before solving the lossy problem, the wall loss can be estimated from the PEC solution, the classical
+\emph{perturbation} or \emph{power-loss} method: assume that the walls change the field negligibly, compute the
+surface current from the lossless field, and integrate the Joule loss,
+\begin{equation}
+  P_{\text{loss}}\approx\frac12R_s\oint_{\text{walls}}\abs{\nv\times\Hv}^2\,\dd S .
+  \label{eq:f3-powerloss}
+\end{equation}
+In the code, $\Hv = \jj\curl\Ev/(\omega\mu_0\mu_{\mathrm r})$ is constant in each tetrahedron (the curl of a Whitney
+field is constant) and is taken in the tetrahedron that owns each wall triangle
+(\code{Solution.wall\_loss\_perturbation}). The estimate is first order in $R_s$ and uses a field that is only $\Order(h)$
+accurate pointwise, so it agrees with the full lossy solve to about a percent, not to round-off. Check~13 uses it as the
+reference for the combiner of \cref{ch:combiner}.
+
+\subsection{The attenuation of TE\texorpdfstring{$_{10}$}{10} in closed form}
+
+The power-loss method applied to the exact TE$_{10}$ field gives the reference of check~16. With $\ee^{-\jj\beta z}$
+omitted, amplitude $A$, $k = k_0$ and $\eta = \eta_0$, the fields are \parencite[sec.~3.3]{Pozar2012}
+\[
+  H_z = A\cos\frac{\pi x}{a}, \qquad H_x = \frac{\jj\beta a}{\pi}A\sin\frac{\pi x}{a}, \qquad E_y = -\frac{\jj k\eta
+  a}{\pi}A\sin\frac{\pi x}{a} .
+\]
+\emph{Power carried.} The $z$-component of $\Ev\times\Hv^*$ is $-E_yH_x^*$, and
+\[
+  E_yH_x^* = \Bigl(-\frac{\jj k\eta a}{\pi}\Bigr)\Bigl(-\frac{\jj\beta a}{\pi}\Bigr)\abs A^2\sin^2\frac{\pi x}{a}
+  = -\frac{k\eta\beta a^2}{\pi^2}\abs A^2\sin^2\frac{\pi x}{a} .
+\]
+With $\int\!\!\int\sin^2(\pi x/a)\,\dd x\,\dd y = ab/2$ over the cross-section,
+\[
+  P = \frac12\Real\int(-E_yH_x^*)\,\dd A = \frac{k\eta\beta a^3b}{4\pi^2}\abs A^2 .
+\]
+\emph{Wall loss per unit length.} On the side walls $x = 0$ and $x = a$, the tangential magnetic field is $H_z = \pm A$
+over a height $b$: together $2\cdot\tfrac12R_s\abs A^2b = R_sb\abs A^2$. On the broad walls $y = 0$ and $y = b$ both $H_x$
+and $H_z$ are tangential, and $\int_0^a(\abs{H_x}^2 + \abs{H_z}^2)\,\dd x = \tfrac a2(1 + \beta^2a^2/\pi^2)\abs A^2$: together
+$R_s\tfrac a2(1+\beta^2a^2/\pi^2)\abs A^2$. So
+\[
+  P_\ell = R_s\abs A^2\Bigl(b + \frac a2 + \frac{\beta^2a^3}{2\pi^2}\Bigr) .
+\]
+\emph{Attenuation.} The power decays as $\ee^{-2\alpha z}$, so $\dd P/\dd z = -2\alpha P = -P_\ell$ and
+\begin{equation}
+  \boxed{\;\alpha_c = \frac{P_\ell}{2P} = \frac{R_s\,(2b\pi^2 + a^3k^2)}{a^3b\,\beta k\eta}\;}
+  \label{eq:f3-alphac}
+\end{equation}
+(using $\beta^2 = k^2 - \pi^2/a^2$), Pozar's formula, equivalent to
+\[
+  \alpha_c = \frac{R_s}{\eta b\sqrt{1-(f_c/f)^2}}\Bigl[1 + \frac{2b}{a}\Bigl(\frac{f_c}{f}\Bigr)^2\Bigr] .
+\]
+The same perturbation with $Z_s$ in place of $R_s$ gives the complex shift of the propagation
+constant, $\delta\gamma = Z_s\oint\abs{\Hv_t}^2/(4P)$; with $Z_s = (1+\jj)R_s$ the phase constant increases by exactly
+as much as the attenuation, $\delta\beta = \alpha_c$: the inductive wall acts as if the walls were moved outwards by
+about $\delta/2$. Check~16 tests both.
+
+\begin{example}[Copper and aluminium WR42 at \SI{20}{GHz}]\label{ex:f3-pozar}
+  For copper, $\delta = \SI{0.467}{\micro m}$ and $R_s = \SI{0.0369}{\ohm}$. With $k = \SI{419.17}{rad/m}$ and
+  $\beta = \SI{298.30}{rad/m}$ (\cref{ex:f3-empty}), \cref{eq:f3-alphac} gives
+  \[
+    \alpha_c = \SI{0.0446}{Np/m} = \SI{0.388}{dB/m}\qquad(\SI{1}{Np} = \SI{8.686}{dB}).
+  \]
+  A section of \SI{40}{mm}, the length of check~16, loses \SI{0.0155}{dB}: a fraction $1 - \ee^{-2\alpha_cL} = 0.36\,\%$
+  of the incident power. Of this loss, $28.5\,\%$ is in the two side walls and $71.5\,\%$ in the broad walls. For
+  aluminium, $\delta = \SI{0.577}{\micro m}$, $R_s = \SI{0.0456}{\ohm}$ and $\alpha_c = \SI{0.0551}{Np/m} =
+  \SI{0.479}{dB/m}$, $\sqrt{5.8/3.8} = 1.24$ times more. Such a loss is small, $\alpha_cL\approx2\times10^{-3}$, and
+  extracting it from a computed $\abs{S_{21}}$ needs care (\cref{sec:f3-verification}). Numbers:
+  \code{book/scripts/ch07\_numbers.py}.
+\end{example}
+
+\begin{insummary}
+A metal wall is replaced by the Leontovich condition $\nv\times\Ev = Z_s\Hv_t$ with $Z_s = (1+\jj)/(\sigma\delta)$,
+inductive with $\ee^{+\jj\omega t}$. It is natural and adds $(\jj\omega\mu_0/Z_s)\Mat M_w$, a surface edge mass matrix,
+keeping the matrix symmetric. The discrete energy balance gives the absorbed power exactly and proves passivity. The
+power-loss method estimates the loss from a PEC field; for TE$_{10}$ it gives Pozar's $\alpha_c$ and $\delta\beta =
+\alpha_c$; copper WR42 loses \SI{0.39}{dB/m} at \SI{20}{GHz}.
+\end{insummary}
+
+%======================================================================================================================
+\section{Solving: sparse LU, sweeps and post-processing}
+\label{sec:f3-solve}
+
+\subsection{Why a direct solver}
+
+The system \eqref{eq:f3-bordered} is large, sparse, complex symmetric, indefinite, and increasingly ill-conditioned at
+low frequency (the gradient null space of \cref{sec:f3-nedelec}). Krylov iterative methods need a good preconditioner
+for such matrices, and the preconditioner must itself handle the gradient fields. A sparse direct solver has none of
+these worries: it factorises $\Mat A = \Mat L\Mat U$ once, with pivoting for stability, and then solves for any number
+of right-hand sides at the cost of two triangular substitutions each. Its only enemy is memory. The code uses SuperLU
+\parencite{Li2005} through \code{scipy.sparse.linalg.splu}.
+
+\subsection{Fill-in and orderings}
+
+Gaussian elimination of a sparse matrix creates new non-zeros. Eliminating an unknown couples all of its remaining
+neighbours with one another: in the graph of the matrix, the neighbours of an eliminated vertex become a clique. The
+factors $\Mat L$ and $\Mat U$ therefore contain many more non-zeros than $\Mat A$, the \emph{fill-in}, and how many
+depends strongly on the order in which the unknowns are eliminated. Finding the best order is NP-hard, and solvers use
+heuristics \parencite{Davis2006}. \emph{Minimum degree} eliminates at each step a vertex with few neighbours, which
+creates small cliques. \emph{Nested dissection} \parencite{George1973} cuts the graph in two by a small separator,
+orders the separator last, and recurses on the two halves.
+
+SuperLU orders columns before factorising. Its default, COLAMD, works on the pattern of $\Mat A^\T\Mat A$, which suits
+unsymmetric matrices. Our matrix is symmetric in pattern and value, so the code asks for minimum degree on the pattern
+of $\Mat A^\T + \Mat A$ (\code{MMD\_AT\_PLUS\_A}), together with SuperLU's symmetric mode and a diagonal pivot
+threshold of $0.1$, which keeps the symmetric ordering unless a diagonal pivot is ten times smaller than the largest
+entry in its column. According to the measurements recorded in the code (\code{fem3d.Problem}), on the WR42 guide of
+\num{69000} edges this halves the fill of COLAMD and makes the factorisation three times faster; without symmetric mode
+the same ordering is forty times slower, because partial pivoting destroys it.
+
+\subsection{How the cost grows}
+
+For a mesh of a compact 3D domain with $n$ unknowns, nested dissection with separators of size $n^{2/3}$ (a plane cut
+through a cube) gives a fill of order $n^{4/3}$ and a work of order $n^2$, the 3D analogue of George's 2D result,
+established for general graphs with good separators by \textcite{LiptonRoseTarjan1979}. A guide is not compact. Its
+cross-section has $s$ unknowns and its length $n/s$ slices; eliminating slice by slice, as a band solver would, leaves
+a front of width about $s$, so the fill is of order $ns$ and the work of order $ns^2$. Under uniform refinement of a
+guide of fixed size, $n\propto h^{-3}$ and $s\propto h^{-2}$, so $s\propto n^{2/3}$ and
+\begin{equation}
+  \text{fill}\sim n^{5/3}\approx n^{1.67}, \qquad \text{work}\sim n^{7/3}\approx n^{2.33}\qquad\text{(guide, uniform refinement)} .
+  \label{eq:f3-fill}
+\end{equation}
+\Cref{tab:f3-cost} and \cref{fig:f3-cost} show the measured cost on the four meshes of check~6, one core of the desktop
+machine. A least-squares fit over the four meshes (\code{book/scripts/ch07\_cost.py}) gives fill $\propto n^{1.67}$ and
+factorisation time $\propto n^{2.33}$, in agreement with \cref{eq:f3-fill}. Each entry of the factors costs about 20
+bytes (a 16-byte complex number plus indices): \num{128029} edges give $1.1\times10^8$ entries, \SI{2.3}{GB} of
+factors, a peak memory of \SI{3.2}{GB}, and about a minute per frequency. A compact domain fills faster: a
+\SI{9}{mm} WR42 section with \num{37000} edges already needs $3.1\times10^7$ entries and \SI{16}{s}. Under the memory cap
+of the project (\SI{6}{GB}), the practical limit is about \num{150000} edges for a guide and fewer for a compact box.
+This is why symmetry planes, which halve $n$, are worth more than a factor of two.
+
+\begin{table}[t]
+  \centering
+  \caption{Cost of one frequency of check~6 (empty WR42, $L = \SI{30}{mm}$, two ports), one core. \enquote{Unknowns}
+    excludes the PEC edges and includes the two port amplitudes. Fill: non-zeros of $\Mat L + \Mat U$. Data:
+    \code{out/check\_06.json}.}
+  \label{tab:f3-cost}
+  \small
+  \begin{tabular}{@{}rrrrrrr@{}}
+    \toprule
+    $h$ (mm) & edges & unknowns & nnz($\Mat A$) & fill & factors & factorisation\\
+    \midrule
+    1.0 & \num{9983} & \num{6782} & \num{93972} & $1.1\times10^6$ & \SI{22}{MB} & \SI{0.09}{s}\\
+    0.7 & \num{27072} & \num{20338} & \num{297418} & $6.9\times10^6$ & \SI{137}{MB} & \SI{1.0}{s}\\
+    0.5 & \num{68970} & \num{56112} & \num{852314} & $3.7\times10^7$ & \SI{749}{MB} & \SI{11}{s}\\
+    0.4 & \num{128029} & \num{108305} & \num{1672069} & $1.1\times10^8$ & \SI{2.3}{GB} & \SI{56}{s}\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=0.62\linewidth, height=0.42\linewidth, xmode=log, ymode=log, grid=major,
+        xlabel={unknowns $n$}, ylabel={fill nnz$(\Mat L+\Mat U)$}, axis y line*=left, ymin=5e5, ymax=3e8,
+        xmin=4e3, xmax=2e5]
+      \addplot[sblue, thick, mark=*] table[x=unknowns, y=nnzLU] {../figures/data/ch07_cost.dat};
+      \label{pl:f3-fill}
+      \addplot[sblue, densely dotted, domain=6000:120000, samples=2] {1.09e6*(x/6782)^(5/3)};
+    \end{axis}
+    \begin{axis}[width=0.62\linewidth, height=0.42\linewidth, xmode=log, ymode=log, axis y line*=right,
+        axis x line=none, ylabel={factorisation time (s)}, ymin=0.03, ymax=300, xmin=4e3, xmax=2e5,
+        legend pos=north west, legend cell align=left]
+      \addlegendimage{/pgfplots/refstyle=pl:f3-fill}\addlegendentry{fill}
+      \addplot[sred, thick, mark=square*] table[x=unknowns, y=tfactor] {../figures/data/ch07_cost.dat};
+      \addlegendentry{time}
+      \addplot[sred, densely dotted, domain=6000:120000, samples=2] {0.0875*(x/6782)^(7/3)};
+      \addlegendentry{$n^{5/3}$, $n^{7/3}$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Cost of the sparse LU on the four meshes of check~6 (empty WR42 guide, one frequency, one core): fill
+    (left axis) and factorisation time (right axis) against the number of unknowns. Dotted: the slopes $n^{5/3}$ and
+    $n^{7/3}$ predicted for a guide refined uniformly, \cref{eq:f3-fill}, drawn through the first point. Data:
+    \code{book/scripts/ch07\_cost.py} from \code{out/check\_06.json}.}
+  \label{fig:f3-cost}
+\end{figure}
+
+\subsection{Frequency sweeps}
+
+A sweep repeats the solve at each frequency of a list; the code does a \emph{discrete} sweep. The work per frequency
+splits as follows, on the finest mesh of check~6: the region matrices are assembled once (\SI{0.7}{s}); the 2D port
+modes are recomputed at each frequency (\SI{0.06}{s}, the ports are small); $\Mat A_0$ is a sparse sum; the
+factorisation dominates (\SI{56}{s}); the two solves cost \SI{0.3}{s}. Commercial solvers also offer interpolating and
+model-order-reduction sweeps, which solve at a few frequencies and interpolate $\Mat S$; they are not implemented here.
+The mesh is the same at all frequencies, so it must be fine enough for the highest one: the error grows with frequency
+(\cref{sec:f3-conv}).
+
+\subsection{Superposition of port solutions}
+
+The problem is linear, so the field for any combination of incident amplitudes $\vec a$ is the same combination of the
+fields of the unit excitations: $\vec x = \sum_qa_q\vec x_q$. The code keeps the edge voltages of each excitation and
+forms such combinations on demand (the argument \code{weights} of \code{Solution.E\_at}, \code{wall\_loss} and
+\code{wall\_loss\_perturbation}). For linear outputs (fields, amplitudes) combining results is the same as combining
+fields. For quadratic outputs (absorbed power, field magnitude) it is not: the loss of a combined excitation contains
+cross terms, and must be computed from the combined field. \Cref{ch:combiner} uses superposition to drive the two inputs
+of the combiner \ang{90} apart.
+
+\subsection{Moving the reference planes}
+
+The S-parameters refer to the port faces. Often the reference plane wanted is elsewhere, for instance at the faces of
+the slab rather than at the ends of the feed guides. In a uniform feed, a mode travels as $\ee^{-\jj\beta z}$. Moving
+the reference plane of port $m$ by $d_m$ towards the device removes a length $d_m$ of feed: the incident wave reaches
+the new plane later, $a'_m = a_m\ee^{-\jj\beta_md_m}$, and the outgoing wave left the new plane earlier, $b'_m =
+b_m\ee^{+\jj\beta_md_m}$. With $b_m = \sum_qS_{mq}a_q = \sum_qS_{mq}\ee^{+\jj\beta_qd_q}a'_q$,
+\begin{equation}
+  S'_{mq} = S_{mq}\,\ee^{+\jj\beta_md_m}\,\ee^{+\jj\beta_qd_q} .
+  \label{eq:f3-deembed}
+\end{equation}
+This is \code{sparams.deembed}; a negative $d$ adds line, and a lossy feed uses its complex $\beta$. For the empty guide
+with $d_1 = d_2 = L/2$, $S'_{21} = \ee^{-\jj\beta L}\ee^{\jj\beta L} = 1$: a section of zero length. Check~06.3 confirms
+the helper's consistency to $1.7\times10^{-15}$; it also showed that the two port faces, meshed separately, give values
+of $\beta$ that differ by about $10^{-7}$, so each port must use its own $\beta_m$.
+
+\subsection{Touchstone output}
+
+The result of a sweep is written as a Touchstone file \parencite{Touchstone2009}, the exchange format of circuit
+simulators: one line per frequency with the real and imaginary parts of all $S_{mq}$ (\code{sparams.write\_touchstone},
+through scikit-rf, extension \code{.s2p} for two ports). Touchstone assumes $\ee^{+\jj\omega t}$, like the code, and
+stores one reference impedance per file. For waveguide ports the S-parameters are modal, referenced to each mode's own
+impedance, which Touchstone cannot express; the code writes a nominal \SI{50}{\ohm} and says so in a comment line. For
+TEM or quasi-TEM ports with a defined line impedance, \code{sparams.renormalize} converts to a \SI{50}{\ohm} reference
+before writing. Check~06.4 writes the swept $\Mat S$ of the empty guide and reads it back exactly (difference $0$).
+
+\begin{insummary}
+A sparse direct LU (SuperLU, minimum degree on $\Mat A^\T + \Mat A$ in symmetric mode) handles the indefinite,
+ill-conditioned system and serves all ports with one factorisation. For a guide the fill grows as $n^{5/3}$ and the time
+as $n^{7/3}$, as measured; \num{128000} edges take \SI{2.3}{GB} and a minute. A sweep repeats the factorisation on a
+fixed mesh. Fields for any excitation are superpositions of the port solutions, but powers must be computed from the
+combined field. De-embedding multiplies by $\ee^{\jj\beta_md_m}\ee^{\jj\beta_qd_q}$; Touchstone files carry the result.
+\end{insummary}
+
+%======================================================================================================================
+\section{Convergence, and where it stops}
+\label{sec:f3-conv}
+
+\subsection{What to expect}
+
+Lowest-order Nédélec elements approximate a smooth field with an error of order $h$ in the energy norm, the norm of
+$\Ev$ and $\curl\Ev$ together \parencite{Monk2003}. The quantity we report is not the field but $\Mat S$, and for a
+travelling wave the error of $\Mat S$ is dominated by a \emph{phase} error that accumulates along the device. The
+discrete wave travels with a slightly wrong wavenumber $\beta_h$, and after a length $L$ its phase is off by $(\beta_h -
+\beta)L$.
+
+The phenomenon is easiest to see in one dimension. Take $-u'' - k^2u = 0$ on a uniform grid of spacing $h$ with linear
+elements. The equation of node $n$ is
+\[
+  \frac{-u_{n-1} + 2u_n - u_{n+1}}{h} - k^2h\,\frac{u_{n-1} + 4u_n + u_{n+1}}{6} = 0 ,
+\]
+the stiffness and mass rows of the hat functions. Insert a discrete wave $u_n = \ee^{-\jj\theta n}$ with $\theta =
+\beta_hh$. Since $u_{n-1} + u_{n+1} = 2\cos\theta\,u_n$,
+\[
+  \frac{2 - 2\cos\theta}{h} = k^2h\,\frac{4 + 2\cos\theta}{6}, \qquad\text{so}\qquad
+  \cos\theta = \frac{1 - (kh)^2/3}{1 + (kh)^2/6} .
+\]
+Expand both sides for small $t = kh$. The right side is $1 - t^2/2 + t^4/12 + \Order(t^6)$. Writing $\theta = t(1+\epsilon)$,
+the left side is $1 - t^2/2 - t^2\epsilon + t^4/24 + \dots$. Equating, $-t^2\epsilon = t^4/24$, and
+\begin{equation}
+  \beta_h = k\Bigl(1 - \frac{(kh)^2}{24} + \Order\bigl((kh)^4\bigr)\Bigr), \qquad
+  \abs{\beta_h - k}L = \frac{(kh)^2}{24}\,kL .
+  \label{eq:f3-dispersion}
+\end{equation}
+Two lessons carry over to three dimensions. The phase error is of order $h^2$, so $\abs{S_{21} - \ee^{-\jj\beta L}}
+\approx\abs{\beta_h - \beta}L$ should converge at second order. And it is proportional to the electrical length $kL$ of
+the device: this is the \emph{pollution} effect analysed by \textcite{IhlenburgBabuska1995}. For a fixed accuracy, a
+device ten times longer needs a mesh $\sqrt{10}$ times finer, and in 3D thirty times more unknowns. Keeping the same
+number of elements per wavelength is not enough.
+
+In the waveguide the constant is different (tetrahedra, two transverse directions, and the dispersion relation
+$\beta^2 = k_0^2 - k_c^2$ mixes the errors of $k_0$ and $k_c$), so \cref{eq:f3-dispersion} predicts the trend, not the
+number. At \SI{20}{GHz} on the mesh of mean edge \SI{0.65}{mm}, the 1D formula with $kh$ replaced by $\beta h$ predicts
+$1.4\times10^{-2}$ for $L = \SI{30}{mm}$; check~6 observes $7.0\times10^{-3}$ (\cref{fig:f3-empty}): the right order,
+with a constant about half the 1D one. The error grows across the band, by a factor $2.3$ from \SI{18}{} to
+\SI{26}{GHz}, as $\beta$ and $\beta L$ grow.
+
+Two further $\Order(h^2)$ errors add to the phase error. The 2D port modes have their own discretisation error
+(\cref{ch:ports}, check~5). And the 2D mode on the port face is not exactly the mode of the 3D discrete guide behind it,
+so the face reflects a little: a spurious $\abs{S_{11}}$, also of order $h^2$, which check~6 measures directly because the
+exact $S_{11}$ is zero. In all, $\abs{\Mat S - \Mat S_{\text{exact}}} = \Order(h^2)$ is expected on smooth problems; on
+unstructured meshes the observed orders scatter around 2.
+
+\subsection{Where it stops: re-entrant edges}
+
+The second-order rate needs a smooth field. Metal corners that point into the field destroy it. Near a straight edge
+where the metal occupies less than half the space, a re-entrant edge of interior air angle $\alpha > \pi$, the field
+behaves like $r^{\pi/\alpha - 1}$ at distance $r$ from the edge, exactly as the potential near the strip edges of
+\cref{ch:fem-static} \parencite{Meixner1972}. For the right-angled re-entrant corner of a step, a septum or a junction,
+$\alpha = 3\pi/2$ and the field grows like $r^{-1/3}$: it is infinite on the edge. A piecewise polynomial approximates
+such a field poorly on a uniform mesh, and the energy-norm error decays only like $h^{2/3}$; a quantity quadratic in the
+field, as the stored energy or the capacitance of \cref{ch:fem-static}, then converges like $h^{4/3}$ instead of $h^2$.
+Mesh grading toward the edges restores the smooth rate, as for the strip edges of \cref{ch:fem-static}.
+
+The combiner of \cref{ch:combiner} has such edges, and its convergence shows it: on uniform 3D meshes the error of its design frequency decreases
+monotonically but slowly (\SI{83}{}, \SI{68}{}, \SI{60}{}, \SI{44}{MHz} on four meshes, check~17), and an earlier
+Richardson extrapolation of these values gave an error bound (\SI{34}{MHz}) that did not contain the true value. \Cref{ch:combiner} treats this with an
+independent 2D reduction of the combiner on corner-graded meshes, and with the second-order elements of
+\cref{sec:f3-order2} on meshes graded towards the corners, which bring the error down to \SI{0.1}{MHz}. None of the test problems of this chapter has a re-entrant edge;
+their fields are smooth, which is why they show clean second-order convergence.
+
+\begin{insummary}
+The error of $\Mat S$ is dominated by the phase error of the discrete wave, $\Order(h^2)$ but proportional to the
+electrical length (pollution): a 1D model gives $\beta_h = k(1 - (kh)^2/24)$, and the observed constant in WR42 is about
+half of that. Port-mode errors and spurious face reflections are also $\Order(h^2)$. Re-entrant metal edges ($r^{-1/3}$
+fields) reduce the rate on uniform meshes; the combiner of \cref{ch:combiner} shows it.
+\end{insummary}
+
+%======================================================================================================================
+\section{Second-order elements}
+\label{sec:f3-order2}
+
+\subsection{Why a higher degree}
+
+The previous section left us with two limits. The phase error of the Whitney elements falls like $h^2$ and grows with
+the electrical length, and the memory of the sparse LU caps the mesh at about \num{150000} edges. Together they cap
+the accuracy: the empty guide of check~6 stops at an error of $8\times10^{-3}$, and the combiner of \cref{ch:combiner}
+at a crossing frequency \SI{12}{MHz} away from its reference. Refining further costs memory faster than it buys
+accuracy, since a factor of two in $h$ multiplies the unknowns by eight and the fill by about thirty.
+
+The other way to reduce the error is to raise the polynomial degree of the elements. If the element is of degree $p$,
+the dispersion error of the discrete wave becomes of order $(\beta h)^{2p}$ instead of $(\beta h)^2$. At $p = 2$,
+halving $h$ divides the error by sixteen instead of four, and a given accuracy is reached on a much coarser mesh. The
+code offers this as an option, \code{fem3d.Problem(\dots, order=2)}, implemented in the module \code{nedelec2}, with
+the matching port modes in \code{portmodes2}. Everything else (materials, ports, impedance walls, the bordered system,
+the S-matrix) is reused unchanged, because none of it depends on the element. This section explains what changes.
+
+\subsection{Two families of degree two}
+
+The Whitney space of one tetrahedron has six functions, one per edge, and contains the constant fields plus a
+rotational part. Of degree two there are two edge-element families, both tangentially continuous across faces and
+free in the normal component, as the Whitney space is.
+
+The \emph{second kind} contains all vector fields whose components are quadratic polynomials, $\mathcal P_2^3$. A
+quadratic polynomial in three variables has 10 coefficients, so the space has $3\times10 = 30$ functions: three per
+edge and three per face.
+
+The \emph{first kind} of degree two is smaller. It contains every linear vector field ($\mathcal P_1^3$, $3\times4 = 12$
+functions) and only the rotational part of the quadratic fields, the fields $\vec x\times\vec q(\vec x)$ with $\vec q$
+a homogeneous linear vector field:
+\[
+  \mathcal R_2 = \mathcal P_1^3 + \bigl\{\vec x\times\vec q\;:\;\vec q\ \text{homogeneous linear}\bigr\} .
+\]
+It has 20 functions: two per edge ($6\times2 = 12$) and two per face ($4\times2 = 8$). It is sometimes called
+\emph{incomplete} or \emph{mixed} order, because it does not contain all quadratics. The Whitney space is the first kind
+of degree one, built the same way one degree lower (constants plus $\vec x\times$ constants).
+
+\subsection{Why the S-parameters converge as \texorpdfstring{$h^4$}{h**4} with either family}
+
+Which family should we use? The answer comes from what each space does to the curl, and from what the S-parameters
+are sensitive to.
+
+Take the curl of the fields of each space. The curl of a quadratic field is linear, so the curls of $\mathcal P_2^3$ are
+(divergence-free) linear fields. The curl of a linear field is constant, and the curl of $\vec x\times\vec q$ is linear
+($\curl(\vec x\times\vec q)$ is a combination of $\vec x$ and $\vec q$, both linear); one can check that the curls of
+$\mathcal R_2$ fill the same space of divergence-free linear fields. So both families approximate $\curl\Ev$, and hence
+$\Hv$, with linear functions: with an error of order $h^2$ in both. The second kind approximates $\Ev$ itself one order
+better (error $h^3$ against $h^2$ in the mean square), but the finite element error is measured in the \emph{energy
+norm}, $\norm{\curl\vec e} + k_0\norm{\vec e}$ for the error field $\vec e$, and there the curl term limits both
+families to $\Order(h^2)$.
+
+Now the S-parameters. \Cref{sec:f3-port} expressed $S_{mq}$ through the bilinear form of the problem: $S_{mq} +
+\delta_{mq} = (2\jj\omega\mu_0/N_m)\vec u_m^\T\Mat A^{-1}\vec u_q$. Such a quantity is \emph{stationary}: a first-order
+error in the field changes it only at second order, exactly as a first-order error in the potential changes the
+capacitance of \cref{ch:fem-static} only at second order. The error of $\Mat S$ is therefore the square of the
+energy-norm error,
+\[
+  \abs{\Mat S_h - \Mat S} = \Order\bigl(\norm{\Ev - \Ev_h}_{\text{energy}}^2\bigr) = \Order(h^4)
+  \qquad\text{for both families of degree two,}
+\]
+against $\Order(h^2)$ for the Whitney elements, whose energy error is $\Order(h)$. The ten extra functions per
+tetrahedron of the second kind improve $\Ev$ in a norm that $\Mat S$ does not see. The code therefore uses the first
+kind, 20 functions per tetrahedron. The same statement holds for the propagation constant of a port mode, an
+eigenvalue and also stationary: it converges as $h^4$.
+
+Two cautions. Pollution remains: the phase error still grows with the electrical length, only much more slowly. And a
+singular field does not become smooth because the polynomials are richer: near a re-entrant edge, where the field
+behaves like $r^{-1/3}$, the rate on a quasi-uniform mesh is capped at the same low value whatever the degree, and
+only a mesh graded towards the edge restores $h^4$. \Cref{ch:combiner} does exactly this for the combiner.
+
+\subsection{A hierarchical basis}
+
+With the barycentric coordinates $\lambda_0,\dots,\lambda_3$ of the tetrahedron and their constant gradients $\vec g_i$,
+as for the Whitney functions, the 20 basis functions are, for each edge $(i,j)$ with $i<j$ and each face $(a,b,c)$
+with $a<b<c$:
+\begin{equation}
+  \begin{aligned}
+    \vec W_{ij} &= \lambda_i\vec g_j - \lambda_j\vec g_i && \text{(edge, Whitney; 6 functions)}\\
+    \vec G_{ij} &= \grad(\lambda_i\lambda_j) = \lambda_i\vec g_j + \lambda_j\vec g_i && \text{(edge, gradient; 6)}\\
+    \vec F^{(1)}_{abc} &= \lambda_c\vec W_{ab}, \qquad \vec F^{(2)}_{abc} = \lambda_b\vec W_{ac} && \text{(face; 8)}
+  \end{aligned}
+  \label{eq:f3-basis2}
+\end{equation}
+This is the classical hierarchical basis of \textcite{Webb1999}, rederived in the docstring of \code{nedelec2}.
+
+The first block is the Whitney space itself, with the same meaning of the coefficient: along edge $(i,j)$, $\vec W_{ij}$
+has a constant tangential component with line integral one, $\vec G_{ij}$ has line integral
+$[\lambda_i\lambda_j]_{\text{ends}} = 0$ (it vanishes at both ends of its edge), and every other function has no
+tangential component on that edge. So the coefficient of $\vec W_{ij}$ is still the voltage along the edge, and the
+Whitney space is the subspace spanned by the first six functions. A basis with this property is called
+\emph{hierarchical}: order one is the first block of unknowns of order two.
+
+The 12 edge functions span the linear fields of the space: $\vec W_{ij}$ has a constant tangential part along its
+edge, $\vec G_{ij}$ a linear tangential part with zero mean. The 8 face functions add the quadratic rotational part.
+A third face function $\lambda_a\vec W_{bc}$ would be redundant, since $\lambda_c\vec W_{ab} + \lambda_a\vec W_{bc} +
+\lambda_b\vec W_{ca} = 0$ identically. Check~18.1 confirms numerically that the 20 functions reproduce every field of
+$\mathcal R_2$ exactly and do not reproduce a full quadratic such as $(x^2, 0, 0)$.
+
+\subsection{Orientation by sorted vertices, for edges and faces}
+
+Tangential continuity of the global field rests on one property of \cref{eq:f3-basis2}. On a face, the barycentric
+coordinate of the opposite node vanishes, and its gradient has no tangential component there. Hence $\vec W_{ij}$ and
+$\vec G_{ij}$ have no tangential trace on a face that does not contain the edge $(i,j)$, and the face functions of
+$(a,b,c)$ have no tangential trace on the three other faces (each of them misses one of $a$, $b$, $c$, which kills
+either the factor $\lambda$ or the $\vec W$). The tangential trace on a face therefore depends only on the 8 unknowns of
+that face (two for each of its three edges, two of its own), through formulas that involve only the face's three node
+numbers.
+
+Two tetrahedra that share a face see the same 8 unknowns and compute the same trace, \emph{provided they name the
+functions in the same way}. For the edges, \cref{sec:f3-assembly} already settled this: every tetrahedron stores its
+nodes in increasing global order, so $\vec W_{ij}$ with $i<j$ runs from the smaller to the larger global node in every
+tetrahedron, and $\vec G_{ij}$ is symmetric in $i$ and $j$ and needs no orientation at all. For the faces a new question
+arises: $\vec F^{(1)}$ and $\vec F^{(2)}$ single out one vertex each ($c$ and $b$), and two neighbours that labelled the
+face's vertices differently would build different pairs of functions. The same convention answers it: the functions are
+defined with $(a,b,c)$ the face's nodes in \emph{increasing global order}. Both tetrahedra sort the face's three nodes
+the same way and build the same two functions. There is no sign array and no permutation table, for the same reason as
+for the edges. Check~18.4 evaluates the field from both sides of 300 interior faces with random coefficients: the
+tangential jump is $3\times10^{-16}$ of the field, and the normal jump is of order one, as it should be.
+
+\subsection{Gradients, element matrices and boundary conditions}
+
+The de Rham property of \cref{sec:f3-nedelec} carries over. Take the scalar quadratic space with the hierarchical basis
+$\lambda_v$ (one per vertex) and $\lambda_i\lambda_j$ (one per edge). The gradient of $\lambda_v$ is a combination of the
+$\vec W$ of the edges at $v$, as in order one, and the gradient of $\lambda_i\lambda_j$ is $\vec G_{ij}$ by definition. So
+the gradients of the quadratic scalars lie in the edge space, through an integer matrix $\Mat D$ whose $\vec W$ block is
+the edge--node incidence matrix of order one and whose $\vec G$ block is the identity. On a simply connected domain
+these gradients are all the curl-free fields of the space, the curl--curl matrix annihilates exactly them,
+$\Mat K\Mat D = 0$, and no spurious modes appear (check~18.3: element rank of $\Mat K$ is $20 - 9 = 11$, and
+$\abs{\Mat K\Mat D}$ is at round-off on a mesh).
+
+The element matrices are integrals of products of the functions \eqref{eq:f3-basis2}, polynomials of degree four (mass)
+and two (curl) in the barycentric coordinates. They are integrated exactly with the formula for monomials on a
+$d$-simplex of measure $V$,
+\[
+  \int\lambda_0^{a_0}\cdots\lambda_d^{a_d}\,\dd V = V\,\frac{d!\,a_0!\cdots a_d!}{(a_0 + \dots + a_d + d)!} ,
+\]
+so each matrix is a fixed reference tensor, computed once, contracted with the dot products $\vec g_c\cdot\vec g_d$ of
+the gradients of the tetrahedron at hand. Check~18.2 compares them with an independent high-order quadrature and
+finite-difference curls: agreement to $3\times10^{-13}$.
+
+The boundary conditions follow from the traces. On a PEC face both unknowns of each of its edges and both unknowns of
+the face itself are removed. A surface-impedance wall adds, per triangle, an $8\times8$ face mass matrix, because the
+trace of the 3D basis on the triangle is the 2D basis of degree two. Two post-processing functions of order one are not
+yet available at order two: the tangential magnetic field on a face and the power-loss perturbation of
+\cref{eq:f3-powerloss} (the lossy solve and its exact energy balance are).
+
+\subsection{The matching port modes}
+
+The port term of \cref{sec:f3-port} was derived from linearity alone: the modal amplitude is $c = \vec u\cdot\vec x/N$,
+with one entry of $\vec u$ per unknown on the port face. Nothing in it depends on the element, provided the port mode is
+expanded in the trace space of the 3D elements, DOF for DOF. On a face, that trace space is the 2D first-kind space of
+degree two, with 8 functions per triangle: $\vec W$ and $\vec G$ on its three edges and $\lambda_2\vec W_{01}$,
+$\lambda_1\vec W_{02}$ on the triangle, with the vertices again in increasing global order.
+
+The module \code{portmodes2} solves the Lee--Sun--Cendes eigenproblem of \cref{ch:ports} in exactly this space, with the
+potential $\phi$ (where $E_z = -\jj\beta\phi$) in the quadratic scalar space. This pair is the right one for the same
+reason as in 3D: $\grad\phi$ lies in the edge space, exactly, so the 2D sequence of spaces is exact and the spectrum is
+free of spurious modes. Because the port mesh numbers its nodes in increasing global order, its functions are the traces
+of the 3D ones with sign $+1$, the property of order one. The vector $\vec u$ now has an entry for every trace function
+(edge $\vec W$, edge $\vec G$, face functions); its integrands are of degree four and use a 7-point triangle rule exact
+to degree five. The propagation constants converge as $h^4$ (an eigenvalue, stationary), power-type integrals also as
+$h^4$, the fields themselves as $h^2$. Straight-sided elements do not cure the geometry, though: a curved boundary
+replaced by a polygon keeps its $\Order(h^2)$ geometric error, which then dominates; check~19 shows it on the coax.
+
+\subsection{What it costs, and what it buys}
+
+A second-order mesh has about $2n_e + 2n_f$ unknowns, $n_e$ edges and $n_f$ faces, which is about $6.5$ unknowns per
+tetrahedron against $1.2$ for order one. Each row of the matrix also has two to three times more non-zeros. At equal
+$h$ the LU is therefore much larger: on the $h = \SI{1}{mm}$ mesh of the empty guide, order two has \num{39792} unknowns
+and $2.0\times10^7$ LU entries, order one \num{6782} and $1.1\times10^6$.
+
+The point is equal \emph{accuracy}. \Cref{fig:f3-order2}a plots the error of $S_{21}$ of the empty guide against the
+number of LU entries, the measure of memory, for both orders. Order one at $h = \SI{0.5}{mm}$ reaches
+$1.3\times10^{-2}$ with $3.7\times10^7$ entries and \SI{11}{s} of factorisation. Order two at $h = \SI{2}{mm}$, its
+coarsest mesh, already does better, $3.5\times10^{-3}$, with $9.6\times10^5$ entries and \SI{0.07}{s}: \SI{2.6}{\%} of the
+memory for an error four times smaller (check~18.12). At \num{80000} unknowns order two reaches $1.2\times10^{-4}$, an
+accuracy that order one could not approach within the memory of the machine (extrapolating its slope, it would need
+of the order of $10^{12}$ entries). The order-two curve is irregular: its five unstructured meshes are not refinements of one
+another, a point we return to in check~18. On nested meshes (\cref{fig:f3-order2}b) the error converges at the predicted
+rate, order $4.30$ on the finest pair.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=16mm}, height=0.42\linewidth, grid=major,
+        xmode=log, ymode=log, legend cell align=left, legend style={font=\scriptsize}]
+      \nextgroupplot[width=0.56\linewidth, xlabel={LU entries nnz$(\Mat L+\Mat U)$},
+          ylabel={$\max_f\abs{S_{21} - \ee^{-\jj\beta L}}$}, xmin=4e5, xmax=3e8, ymin=5e-5, ymax=0.2,
+          legend pos=south west, title={\footnotesize (a) empty WR42, $L = \SI{30}{mm}$}]
+        \addplot[sblue, thick, mark=*] table[x=nnzLU, y=errS21, restrict expr to domain={\thisrow{order}}{1:1}]
+          {../figures/data/ch07_order2_cost.dat};
+        \addlegendentry{order 1 (check 6)}
+        \addplot[sred, thick, mark=square*] table[x=nnzLU, y=errS21, restrict expr to domain={\thisrow{order}}{2:2}]
+          {../figures/data/ch07_order2_cost.dat};
+        \addlegendentry{order 2 (check 18)}
+      \nextgroupplot[width=0.42\linewidth, xlabel={cells across $b$, $n$}, ylabel={$\max_f\abs{S_{21} - \ee^{-\jj\beta L}}$},
+          xmin=1.6, xmax=10, ymin=1e-5, ymax=2e-2, xtick={2,4,8}, xticklabels={2,4,8}, legend pos=north east,
+          title={\footnotesize (b) order 2, nested meshes}]
+        \addplot[sred, thick, mark=square*] table[x=n, y=errS21] {../figures/data/ch07_order2_kuhn.dat};
+        \addlegendentry{Kuhn meshes, $L = \SI{10}{mm}$}
+        \addplot[sgray, densely dotted, thick, domain=2:8, samples=2] {6.254e-3*(x/2)^(-4)};
+        \addlegendentry{$\propto h^4$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Second-order elements on the empty WR42 guide, error of $S_{21}$ (maximum over five frequencies from 18 to
+    \SI{26}{GHz}). (a) Error against the memory of the sparse LU, for the four meshes of check~6 (order one, $h = 1$ to
+    \SI{0.4}{mm}) and the five unstructured meshes of check~18 (order two, $h = 2$ to \SI{0.8}{mm}): order two is more
+    accurate on every budget. (b) Nested structured meshes (each hexahedron cut into six tetrahedra, $n$ cells across
+    the guide height, $L = \SI{10}{mm}$): halving $h$ divides the error by 9.8, then by 19.6 (order 4.30). Data:
+    \code{book/scripts/ch07\_order2.py} from \code{out/check\_18.json} and \code{out/check\_06.json}.}
+  \label{fig:f3-order2}
+\end{figure}
+
+\begin{insummary}
+The code's second-order option uses the first-kind Nédélec space of degree two, 20 hierarchical functions per
+tetrahedron ($\vec W_{ij}$, $\vec G_{ij} = \grad(\lambda_i\lambda_j)$, two face functions $\lambda\vec W$), oriented by
+sorting the vertices of edges and faces, with no signs. Both families of degree two have an $\Order(h^2)$ energy error,
+so the stationary $\Mat S$ converges as $h^4$ either way; the 30-function second kind buys nothing for $\Mat S$. The
+port modes use the matching 2D space, DOF for DOF. On the empty guide, order two beats order one with \SI{2.6}{\%} of
+its LU memory.
+\end{insummary}
+
+%======================================================================================================================
+\section{Verification}
+\label{sec:f3-verification}
+
+Six checks verify the 3D solver (\cref{tab:f3-checks,tab:f3-checks2}). Checks 6 and 8 compare complex S-parameters with exact
+references: they measure accuracy and test the time convention. Check~7 tests the discrete identities of
+\cref{sec:f3-sym}, which hold on any mesh. Check~16 tests the surface-impedance walls against Pozar's attenuation and
+the discrete energy balance. Checks 19 and 18 repeat these tests for the second-order port modes and 3D elements of
+\cref{sec:f3-order2}. All targets were written in \code{PLAN.md} or in the check scripts before the first run, and
+none was changed afterwards; the first-run failures of checks 6 and 8 (errors of the tests) and the three failed
+sub-checks of checks 18 and 19 (which stay failed) are described below. The numbers come from \code{RESULTS.md}
+and the output files \code{out/check\_NN.json} of the check scripts, run on the desktop machine.
+
+\begin{table}[t]
+  \centering
+  \caption{The checks of the 3D solver. Worst values over the frequencies of each check, on its finest mesh.}
+  \label{tab:f3-checks}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xll@{}}
+    \toprule
+    Check & Quantity & Value & Target\\
+    \midrule
+    6.1 & empty WR42, $\abs{S_{21} - \ee^{-\jj\beta L}}$, decreasing with $h$ & $8.1\times10^{-3}$ & $<10^{-2}$\\
+    6.2 & empty WR42, $\abs{S_{11}}$, $\abs{S_{22}}$, decreasing with $h$ & $1.6\times10^{-3}$ & $<10^{-2}$\\
+    6.3, 6.4 & de-embedding consistency; Touchstone round trip & $1.7\times10^{-15}$; $0$ & $10^{-12}$; $10^{-9}$\\
+    7.1--7.3 & asymmetric 2-port: $\abs{\Mat S^{\mathsf H}\Mat S - \Mat I}$, $\abs{\Mat S - \Mat S^\T}$ & $2.7\times10^{-14}$, $3.3\times10^{-15}$ & $<10^{-6}$\\
+    7.4, 7.5 & 3-port H-plane tee: the same & $1.2\times10^{-14}$, $8.7\times10^{-15}$ & $<10^{-6}$\\
+    7.6, 7.7 & lossy block: $\abs{\Mat S - \Mat S^\T}$; $\sigma_{\max}(\Mat S) - 1$ & $2.6\times10^{-15}$; $-1.5\times10^{-3}$ & $<10^{-6}$; $\le10^{-6}$\\
+    8.1, 8.2 & $\epsr = 4$ slab, $\abs{S_{11} - S_{11}^{\text{ex}}}$, $\abs{S_{21} - S_{21}^{\text{ex}}}$ & $6.9\times10^{-3}$, $8.7\times10^{-3}$ & $<10^{-2}$\\
+    8.3, 8.4 & half-height (PEC) and half-width (PMC) models & $5.7\times10^{-3}$, $3.0\times10^{-3}$ & $<10^{-2}$\\
+    8.5, 8.6 & rotated model vs unrotated; lossy slab ($\tand = 0.02$) & $1.6\times10^{-14}$; $8.2\times10^{-3}$ & $10^{-9}$; $10^{-2}$\\
+    16.4 & lossy walls: energy identity \eqref{eq:f3-wallloss} & $1.3\times10^{-11}$ & $<10^{-6}$\\
+    16.7, 16.8 & $\alpha$ vs Pozar, copper and aluminium, decreasing with $h$ & $1.34\,\%$, $1.33\,\%$ & $<2\,\%$\\
+    16.9, 16.10 & $\alpha$ from two lengths; $\delta\beta$ vs $\alpha_c$ & $1.35\,\%$; $1.34\,\%$ & $2\,\%$; $3\,\%$\\
+    16.11 & power-loss method vs lossy solve & $1.1\,\%$ & $<10\,\%$\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Check 6: the empty guide}
+
+The empty WR42 section of \cref{ex:f3-empty}, $L = \SI{30}{mm}$, PEC walls, TE$_{10}$ ports at both ends with
+integration lines along $+y$, is solved at five frequencies from \SIrange{18}{26}{GHz} (the WR42 band; the next mode,
+TE$_{20}$, is cut off up to \SI{28.1}{GHz}) on four meshes with $h = \SI{1.0}{}$, \SI{0.7}{}, \SI{0.5}{} and
+\SI{0.4}{mm} (mean edge lengths \SI{1.24}{} to \SI{0.53}{mm}, \num{10000} to \num{128000} edges). The reference is
+exact: $S_{21} = S_{12} = \ee^{-\jj\beta L}$, $S_{11} = S_{22} = 0$.
+
+\Cref{fig:f3-empty} shows the result. On every mesh the error of $S_{21}$ grows with frequency, as the phase-error model
+of \cref{sec:f3-conv} predicts. Under refinement the worst error falls from $7.8\times10^{-2}$ to $2.7\times10^{-2}$,
+$1.3\times10^{-2}$ and $8.1\times10^{-3}$, with observed orders $3.2$, $2.3$, $2.3$; the spurious reflection falls from
+$1.1\times10^{-2}$ to $1.6\times10^{-3}$, orders $1.8$, $2.4$, $2.7$. The target ($<10^{-2}$, decreasing) is met. The
+dashed curve is the distance of $\overline{S_{21}}$ from the reference: a solver with the wrong sign of time would be
+two orders of magnitude further off, except near the two frequencies where it vanishes.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=18mm}, width=0.46\linewidth,
+        height=0.42\linewidth, grid=major, legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[ymode=log, xlabel={$f$ (GHz)}, ylabel={$\abs{S_{21} - \ee^{-\jj\beta L}}$}, xmin=18, xmax=26,
+          ymin=3e-3, ymax=60, title={\footnotesize (a) error against frequency}, legend pos=north east,
+          legend columns=2]
+        \addplot[sblue, thick, mark=*] table[x=f, y=e21a] {../figures/data/ch07_empty_f.dat};
+        \addlegendentry{\SI{1.24}{mm}}
+        \addplot[sgreen!70!black, thick, mark=square*] table[x=f, y=e21b] {../figures/data/ch07_empty_f.dat};
+        \addlegendentry{\SI{0.88}{mm}}
+        \addplot[sred, thick, mark=triangle*] table[x=f, y=e21c] {../figures/data/ch07_empty_f.dat};
+        \addlegendentry{\SI{0.65}{mm}}
+        \addplot[sgray, dashed, thick] table[x=f, y=conj] {../figures/data/ch07_conj_curve.dat};
+        \addlegendentry{$\overline{S}$}
+        \addplot[black, thin] coordinates {(18,1e-2) (26,1e-2)};
+      \nextgroupplot[xmode=log, ymode=log, xlabel={mean edge length (mm)}, ylabel={max over $f$ of the error},
+          xmin=0.45, xmax=1.4, ymin=8e-4, ymax=0.15, title={\footnotesize (b) error against mesh size},
+          legend pos=south east, xtick={0.5,0.7,1.0}, xticklabels={0.5,0.7,1.0}]
+        \addplot[sblue, thick, mark=*] table[x=h, y=e21] {../figures/data/ch07_check06.dat};
+        \addlegendentry{$\abs{S_{21} - \ee^{-\jj\beta L}}$}
+        \addplot[sred, thick, mark=square*] table[x=h, y=e11] {../figures/data/ch07_check06.dat};
+        \addlegendentry{$\abs{S_{11}}$}
+        \addplot[black, densely dotted, thick, domain=0.5:1.25, samples=2] {0.0131224*(x/0.647)^2};
+        \addlegendentry{$\propto h^2$}
+        \addplot[black, thin] coordinates {(0.45,1e-2) (1.4,1e-2)};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Check~6, empty WR42 section, $L = \SI{30}{mm}$. (a) Complex error of $S_{21}$ against frequency for three
+    meshes (mean edge lengths in the legend; nine frequencies, from \code{book/scripts/ch07\_empty.py}, the same meshes
+    as the three coarsest levels of the check), and the distance $\abs{2\sin\beta L}$ of the conjugate answer (dashed).
+    (b) Worst error over the band against mesh size, all four levels of check~6 (\code{out/check\_06.json}); thin line:
+    the target $10^{-2}$.}
+  \label{fig:f3-empty}
+\end{figure}
+
+Check 6 also tests two helpers. The de-embedding of \cref{eq:f3-deembed} with $d = (L/2, L/2)$ is compared with the
+explicit formula (06.3). Its first run failed, at $2.3\times10^{-6}$ against the target $10^{-12}$: the test's reference
+used $\beta_1$ for both ports, while the helper correctly used each port's own $\beta$, and the two differ by about
+$10^{-7}$ because the two port faces are meshed separately. The reference was corrected, the target kept; the helper was
+right. The Touchstone round trip (06.4) reproduces the swept $\Mat S$ exactly. One caveat: when the surface-impedance
+walls were added (check~16), the solver was confirmed bit-identical for PEC problems up to \num{69000} edges and by
+checks 7 and 8, but the \num{128000}-edge level of check~6 was not rerun under the reduced memory cap of that session.
+
+\subsection{Check 7: reciprocity and energy conservation}
+
+Check~7 uses structures chosen so that nothing holds by symmetry alone: a WR42 section with an off-centre $\epsr = 6$
+block and an off-centre metal post of partial height (two ports, $\abs{S_{11}}\ne\abs{S_{22}}$), and an H-plane
+T-junction with a side arm on the narrow wall (three ports, one with its normal along $x$). On one mesh of $h =
+\SI{0.9}{mm}$, at four frequencies, the unitarity error is at most $2.7\times10^{-14}$ and the reciprocity error at most
+$8.7\times10^{-15}$. With a lossy block ($\epsr = 6(1-0.05\jj)$), $\Mat S$ stays symmetric to $2.6\times10^{-15}$, its
+largest singular value is $1 - 1.5\times10^{-3}$ (passive), and the loss is visible. The scattering is not small: at
+\SI{20}{GHz} the obstacle reflects $\abs{S_{11}} = 0.97$ of the incident amplitude. As explained in
+\cref{sec:f3-sym}, these numbers certify the implementation, the port term, the symmetry of the assembly and the
+solver; they say nothing about accuracy, and nothing about the sign of time.
+
+\subsection{Check 8: the dielectric slab}
+
+A slab of $\epsr = 4$ and thickness $d = \SI{3}{mm}$ fills the whole cross-section of WR42, with \SI{3}{mm} of empty
+guide on each side. Because the slab is uniform across the cross-section, the TE$_{10}$ profile $\sin(\pi x/a)$ satisfies
+the wall conditions in every region with the same shape, and the interface conditions at the slab faces can be met with
+that one profile. By uniqueness the field is TE$_{10}$ everywhere: no higher mode is excited, and each region is a
+transmission line with
+\[
+  \beta_i = \sqrt{k_0^2\varepsilon_{\mathrm r}^{(i)} - (\pi/a)^2}, \qquad Z_i = \frac{\omega\mu_0}{\beta_i} ,
+\]
+the TE wave impedance. The slab is a line section of electrical length $t = \beta_2d$, with ABCD matrix $\bigl(
+\begin{smallmatrix}\cos t & \jj Z_2\sin t\\ \jj\sin t/Z_2 & \cos t\end{smallmatrix}\bigr)$ (with $\ee^{+\jj\omega t}$),
+and with $\Delta = A + B/Z_1 + CZ_1 + D$, the S-parameters referenced to the slab faces are
+\begin{equation}
+  S_{11} = \frac{A + B/Z_1 - CZ_1 - D}{\Delta}, \qquad S_{21} = \frac{2}{\Delta} ,
+  \label{eq:f3-slab}
+\end{equation}
+\parencite[sec.~4.4]{Pozar2012}. The feeds add $\ee^{-2\jj\beta_1z_1}$ to both ($z_1 = \SI{3}{mm}$ on each side).
+
+\begin{example}[The slab at \SI{20}{GHz}]\label{ex:f3-slab}
+  In the empty guide $\beta_1 = \SI{298.30}{rad/m}$ and $Z_1 = \SI{529.4}{\ohm}$. In the slab $\beta_2 = \sqrt{4k_0^2 -
+  k_c^2} = \SI{784.9}{rad/m}$ and $Z_2 = \SI{201.2}{\ohm}$: a single interface would reflect $(Z_2-Z_1)/(Z_2+Z_1) =
+  -0.45$. The slab is $t = \beta_2d = \SI{2.355}{rad} = \ang{134.9}$ long, not far from half a wavelength
+  (\ang{180}, where the two faces' reflections would cancel). \Cref{eq:f3-slab} gives, at the slab faces, $S_{11} = -0.520
+  + 0.344\jj$ ($\abs{S_{11}} = 0.623$) and $S_{21} = -0.432 - 0.652\jj$ ($\abs{S_{21}} = 0.782$), with $\abs{S_{11}}^2 +
+  \abs{S_{21}}^2 = 1$. With the feeds, $S_{11} = 0.449 + 0.433\jj$ and $S_{21} = -0.543 + 0.563\jj$. Over the band
+  $\abs{S_{11}}$ falls from $0.75$ at \SI{18}{GHz} to almost zero at \SI{25.95}{GHz}, where the slab is half a guide
+  wavelength thick. (\code{book/scripts/ch07\_numbers.py}.)
+\end{example}
+
+\Cref{fig:f3-slab} compares the computed magnitudes and the phase of $S_{21}$ with the exact formula. On four meshes up
+to \num{37300} edges, the worst complex errors are $4.2\times10^{-2}$, $2.0\times10^{-2}$, $1.1\times10^{-2}$ and
+$6.9\times10^{-3}$ for $S_{11}$, and $5.2\times10^{-2}$ to $8.7\times10^{-3}$ for $S_{21}$: the target ($<10^{-2}$,
+decreasing) is met. The observed orders at the finest pair, $1.47$ for $S_{11}$ and $1.33$ for $S_{21}$, are lower than
+2. They are orders of a maximum over the band, and the frequency where the maximum occurs moves between meshes; the
+per-frequency orders computed with one more level were about $2.6$ (\code{RESULTS.md}). We report this as observed,
+not as a proof of second order. The band is \SIrange{18}{26}{GHz}, the WR42 band, rather than the \SIrange{15}{25}{GHz}
+written in the plan; \SI{15}{GHz} is barely above the cut-off of \SI{14.05}{GHz}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=18mm}, width=0.46\linewidth,
+        height=0.42\linewidth, grid=major, xlabel={$f$ (GHz)}, xmin=18, xmax=26, legend style={font=\scriptsize},
+        legend cell align=left]
+      \nextgroupplot[ylabel={dB}, ymin=-30, ymax=2, title={\footnotesize (a) magnitudes}, legend pos=south west]
+        \addplot[sblue, thick] table[x=f, y=s21db] {../figures/data/ch07_slab_exact.dat};
+        \addlegendentry{$\abs{S_{21}}$ exact}
+        \addplot[sblue, only marks, mark=*] table[x=f, y=s21db] {../figures/data/ch07_slab_fem.dat};
+        \addlegendentry{FEM}
+        \addplot[sred, thick] table[x=f, y=s11db] {../figures/data/ch07_slab_exact.dat};
+        \addlegendentry{$\abs{S_{11}}$ exact}
+        \addplot[sred, only marks, mark=square*] table[x=f, y=s11db] {../figures/data/ch07_slab_fem.dat};
+        \addlegendentry{FEM}
+      \nextgroupplot[ylabel={phase of $S_{21}$ (degrees)}, ymin=-190, ymax=190, ytick={-180,-90,0,90,180},
+          title={\footnotesize (b) phase of $S_{21}$}, legend pos=south west]
+        \addplot[sblue, thick] table[x=f, y=s21ph] {../figures/data/ch07_slab_exact.dat};
+        \addlegendentry{exact}
+        \addplot[sblue, only marks, mark=*] table[x=f, y=s21ph] {../figures/data/ch07_slab_fem.dat};
+        \addlegendentry{FEM}
+        \addplot[sgray, dashed, thick] table[x=f, y expr=-\thisrow{s21ph}] {../figures/data/ch07_slab_exact.dat};
+        \addlegendentry{phase of $\overline{S_{21}}$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Check 8 geometry: $\epsr = 4$ slab, \SI{3}{mm} thick, filling WR42, with \SI{3}{mm} feeds on each side.
+    Lines: exact transmission-line formula \eqref{eq:f3-slab}; marks: 3D FEM on a mesh of $h = \SI{0.6}{mm}$
+    (\num{14113} edges, coarser than the finest mesh of the check; worst complex errors $1.1\times10^{-2}$ for $S_{11}$
+    and $1.4\times10^{-2}$ for $S_{21}$). The point at \SI{26}{GHz} in (a) is near the zero of $\abs{S_{11}}$
+    ($\SI{-44}{dB}$, below the axis). (b) The phase of $S_{21}$; dashed, what a solver with the wrong sign of time
+    would return. Data: \code{book/scripts/ch07\_slab.py}.}
+  \label{fig:f3-slab}
+\end{figure}
+
+Check~8 also verifies the two symmetry planes of \cref{fig:f3-half}. The half-height model (a guide of height $b/2$,
+whose top face is automatically PEC) and the half-width model (width $a/2$, face $x = a/2$ declared PMC) converge to the
+exact answer of the full guide, with worst errors $5.7\times10^{-3}$ and $3.0\times10^{-3}$ on their finest meshes. The
+first run of the half-height test failed: at the shared mesh size the half-height model had only about five elements
+across its height $b/2$, and its error was above the target. The half models are half the size of the full model, so
+they were given one finer mesh level ($h$ down to \SI{0.3}{mm}); the target was unchanged. A rotated copy of the mesh,
+with port normals along a generic direction, reproduces the unrotated $\Mat S$ to $1.6\times10^{-14}$, which tests the
+port frames of arbitrary orientation that the combiner needs. A lossy slab, $\epsr = 4(1-0.02\jj)$, agrees with the
+exact formula with complex $\epsr$ to $8.2\times10^{-3}$.
+
+\subsection{Check 16: lossy walls}
+
+The WR42 section is now \SI{40}{mm} long, and all four walls are copper or aluminium, modelled by the surface impedance
+of \cref{sec:f3-zs}. The ports keep the PEC modes. Four meshes from $h = \SI{1.0}{}$ to \SI{0.5}{mm} (\num{13000} to
+\num{91000} edges), five frequencies from \SIrange{18}{26}{GHz}.
+
+The attenuation is small, $\alpha L\approx2\times10^{-3}$, so it must be extracted with care. From one solve, the
+mismatch at the ends is removed with $\abs{S_{21}}^2 = (1 - \abs{S_{11}}^2)\,\ee^{-2\alpha L}$, which gives
+$\alpha_1 = -\ln\bigl(\abs{S_{21}}^2/(1 - \abs{S_{11}}^2)\bigr)/(2L)$. Independently, two lengths $L$ and $L/2$ meshed
+separately give $\alpha_2 = -\ln(\abs{S_{21}(L)}/\abs{S_{21}(L/2)})/(L/2)$, in which the port ends cancel. And the phase
+shift $\delta\beta$ is read by comparing the phase of $S_{21}$ of the lossy and PEC solves \emph{on the same mesh}, so
+that the $\Order(h^2)$ dispersion error of $\beta$ (about $10^{-2}$ rad over the guide, larger than $\delta\beta L\approx
+2\times10^{-3}$ rad) cancels.
+
+\Cref{fig:f3-lossy} shows the result. On the finest mesh, $\alpha_1$ agrees with Pozar's $\alpha_c$ to $1.34\,\%$ (copper)
+and $1.33\,\%$ (aluminium) at worst, the worst frequency being \SI{26}{GHz}; the errors on the four meshes are $6.1$,
+$3.6$, $2.2$ and $1.3\,\%$, an observed order of $2.2$. The FEM attenuation is above the closed form on every mesh, by an
+amount that decreases with $h$ and grows with frequency, as the phase error of check~6 does. The two-length value
+agrees to $1.35\,\%$, and $\delta\beta$ equals $\alpha_c$ to $1.34\,\%$, confirming $\delta\beta = \alpha_c$ and the
+inductive sign of $Z_s$. The power-loss estimate from the PEC field agrees with the absorbed power of the lossy solve to
+$1.1\,\%$, within its $10\,\%$ target; its error also decreases with $h$ (from $5\,\%$), as expected from a field that is
+only $\Order(h)$ accurate pointwise. The discrete energy identity \eqref{eq:f3-wallloss} holds to $1.3\times10^{-11}$,
+$\Mat S$ is symmetric to $3\times10^{-14}$ and passive. Two limit tests close the check: walls with a tiny $Z_s =
+(1+\jj)\times10^{-6}\,\Omega$ reproduce the PEC answer to $8\times10^{-8}$, and purely reactive walls ($Z_s =
+0.05\jj\,\Omega$) are lossless to $1.6\times10^{-14}$. The targets were written before the first run, which passed.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=18mm}, width=0.46\linewidth,
+        height=0.42\linewidth, grid=major, legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[xlabel={$f$ (GHz)}, ylabel={$\alpha$ (Np/m)}, xmin=18, xmax=26, ymin=0.035, ymax=0.08,
+          title={\footnotesize (a) attenuation, finest mesh}, legend pos=north east, scaled y ticks=false,
+          yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2}]
+        \addplot[sorange!90!black, thick] table[x=f, y=al] {../figures/data/ch07_lossy_exact.dat};
+        \addlegendentry{Pozar, Al}
+        \addplot[sorange!90!black, only marks, mark=square*] table[x=f, y=al] {../figures/data/ch07_lossy_fem.dat};
+        \addlegendentry{FEM $\alpha_1$, Al}
+        \addplot[sblue, thick] table[x=f, y=cu] {../figures/data/ch07_lossy_exact.dat};
+        \addlegendentry{Pozar, Cu}
+        \addplot[sblue, only marks, mark=*] table[x=f, y=cu] {../figures/data/ch07_lossy_fem.dat};
+        \addlegendentry{FEM $\alpha_1$, Cu}
+        \addplot[sgreen!70!black, only marks, mark=o, mark size=3pt] table[x=f, y=dbeta] {../figures/data/ch07_lossy_fem.dat};
+        \addlegendentry{FEM $\delta\beta$, Cu}
+      \nextgroupplot[xmode=log, ymode=log, xlabel={mean edge length (mm)}, ylabel={max relative error},
+          xmin=0.58, xmax=1.4, ymin=5e-3, ymax=0.1, title={\footnotesize (b) convergence},
+          legend pos=south east, xtick={0.6,0.8,1.0,1.2}, xticklabels={0.6,0.8,1.0,1.2}]
+        \addplot[sblue, thick, mark=*] table[x=h, y=errcu] {../figures/data/ch07_lossy_conv.dat};
+        \addlegendentry{$\alpha_1$ vs Pozar, Cu}
+        \addplot[sorange!90!black, thin, mark=square] table[x=h, y=erral] {../figures/data/ch07_lossy_conv.dat};
+        \addlegendentry{$\alpha_1$ vs Pozar, Al}
+        \addplot[sgreen!70!black, thick, mark=triangle*] table[x=h, y=pert] {../figures/data/ch07_lossy_conv.dat};
+        \addlegendentry{power-loss method}
+        \addplot[black, densely dotted, thick, domain=0.62:1.3, samples=2] {0.013362*(x/0.6488)^2};
+        \addlegendentry{$\propto h^2$}
+        \addplot[sred, thin] coordinates {(0.58,0.02) (1.4,0.02)};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Check 16, WR42 of \SI{40}{mm} with copper or aluminium walls (surface impedance). (a) Attenuation from one
+    solve, $\alpha_1$, on the finest mesh (\num{91000} edges), against Pozar's closed form \eqref{eq:f3-alphac}, and the
+    phase-constant shift $\delta\beta$ (copper), which theory says equals $\alpha_c$. (b) Worst relative error over the
+    band on the four meshes, and the relative difference between the power-loss estimate (PEC field) and the absorbed
+    power of the lossy solve; red: the $2\,\%$ target. Data: \code{book/scripts/ch07\_lossy.py} from
+    \code{out/check\_16.json}.}
+  \label{fig:f3-lossy}
+\end{figure}
+
+\subsection{Check 19: second-order port modes}
+
+\begin{table}[t]
+  \centering
+  \caption{Checks 19 and 18: second-order port modes and 3D elements. Worst values over the frequencies of each
+    sub-check, on its finest mesh; the three failed sub-checks are marked.}
+  \label{tab:f3-checks2}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{30mm}>{\raggedright\arraybackslash}p{24mm}@{}}
+    \toprule
+    Check & Quantity & Value & Target\\
+    \midrule
+    19.3--19.7 & order-2 port modes, WR42 $k_c$ (TE$_{10}$; TE$_{20}$, TE$_{01}$), observed order & $2.4\times10^{-11}$; $1.5\times10^{-9}$; 3.98--4.00 & $10^{-8}$; $10^{-7}$; $\ge3.5$\\
+    19.8, 19.9 & lossy TE$_{10}$ $\beta$; slab-loaded LSM$_{10}$ $\beta$ & $6.8\times10^{-12}$; $6.7\times10^{-9}$ & $10^{-8}$\\
+    19.13 & coax $Z_0$ (polygonal circles) & $1.5\times10^{-4}$ & $10^{-4}$: \textbf{fail}\\
+    18.1--18.5 & order-2 element identities (span, matrices, $\Mat K\Mat D$, continuity, trace) & $\le3\times10^{-13}$ & $10^{-12}$\\
+    18.6 & empty WR42 at order 2: error; observed order & $1.2\times10^{-4}$; $2.26$ & $10^{-3}$; $\ge3$: \textbf{fail}\\
+    18.7 & empty WR42 at order 2: $\abs{S_{11}}$ decreasing & $1.8\times10^{-5}$, rises & decreasing: \textbf{fail}\\
+    18.8, 18.9 & slab at order 2; unitarity and symmetry & $2.0\times10^{-4}$; $1.3\times10^{-13}$ & $10^{-3}$; $10^{-12}$\\
+    18.10, 18.11 & copper walls: $\alpha$ vs Pozar; energy identity & $0.026\,\%$; $6\times10^{-12}$ & $0.5\,\%$; $10^{-6}$\\
+    18.12 & LU entries of order 2 at the accuracy of order 1 & $0.026$ & $<0.2$\\
+    18.13 & nested meshes: observed order (diagnosis, added after 18.6) & $4.30$ & $\ge3.5$\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+
+Check~19 (\code{checks/check\_19\_portmodes2.py}, 13 sub-checks, \cref{tab:f3-checks2}) repeats the port-mode tests of \cref{ch:ports} with the
+second-order space of \code{portmodes2}. Two element tests come first: the 8 functions of a triangle reproduce every
+field of the 2D first-kind space of degree two to $4\times10^{-14}$ (and fail, as they should, on a full quadratic), and
+the identity $\int\vec W\cdot\grad L = (\Mat T\Mat D)$ that keeps the spectrum clean holds to $3\times10^{-16}$. The
+modes are then computed on five nested levels of a triangular mesh, each obtained by splitting every triangle of the
+previous one into four, so that the observed orders are clean.
+
+The WR42 cut-off wavenumber of TE$_{10}$ is reproduced to a relative $2.4\times10^{-11}$ on the finest level, with
+observed order $4.00$; TE$_{20}$ and TE$_{01}$ to $1.5\times10^{-9}$ and $1.3\times10^{-9}$ (orders $3.99$ and $3.98$); the
+power--voltage impedance of TE$_{10}$ to $8.6\times10^{-10}$. The complex propagation constant of TE$_{10}$ in a guide
+with lossy walls is exact to $6.8\times10^{-12}$ with the right signs ($\Real\beta>0>\Imag\beta$), the LSM$_{10}$ mode of a
+slab-loaded guide (an exact transcendental root) to $6.7\times10^{-9}$ at order $3.96$, and two modes are orthogonal in the
+unconjugated product to $10^{-16}$. All targets (relative $10^{-8}$, $10^{-7}$ or $10^{-6}$, orders at least $3.5$) are
+met. Compare with the first-order port solver of check~5: $3.3\times10^{-5}$ at order two.
+
+One sub-check fails. The characteristic impedance of a coax (check~19.13) has a relative error of $1.5\times10^{-4}$
+against a target of $10^{-4}$, and it converges only at order $1.94$. The cause is the geometry, not the element: the
+circles are replaced by inscribed polygons, which changes the impedance by an $\Order(h^2)$ amount. An estimate with the
+area-equivalent radii of the polygons predicts $+1.52\times10^{-4}$, against $+1.50\times10^{-4}$ observed; what remains,
+$-2.2\times10^{-6}$, is the finite element error, and it converges at about order three. Curved (isoparametric) elements
+would be needed to go further; the target was not relaxed.
+
+\subsection{Check 18: second-order elements in 3D}
+
+Check~18 (\code{checks/check\_18\_nedelec2.py}, 13 sub-checks) tests \code{nedelec2} in two stages. The element tests
+(18.1--18.5) are exact identities: reproduction of $\mathcal R_2$ (to $1.6\times10^{-14}$), element matrices against
+an independent quadrature ($3\times10^{-13}$), $\Mat K\Mat D = 0$ and the element rank 11, tangential continuity across
+interior faces ($3\times10^{-16}$), and the equality of the 3D trace with the 2D port basis of check~19 ($7\times10^{-16}$).
+All pass.
+
+The waveport problems repeat checks 6, 8 and 16 at order two, at five frequencies from 18 to \SI{26}{GHz}. The slab of
+check~8 is reproduced to $2.0\times10^{-4}$ (check~8 at order one: $8.7\times10^{-3}$); the lossless S-matrices are unitary
+and symmetric to $1.3\times10^{-13}$; with copper walls the attenuation agrees with Pozar's formula to $0.026\,\%$ at
+$h = \SI{1}{mm}$, against $1.34\,\%$ for order one at \SI{0.5}{mm}, and the discrete energy balance holds to
+$6\times10^{-12}$. The cost sub-check (18.12, \cref{fig:f3-order2}a) passes with a ratio of $0.026$ against a target of
+$0.2$.
+
+Two sub-checks on the empty guide fail. Check~18.6 asks for an error below $10^{-3}$ \emph{and} an observed order of at
+least three over the four finest meshes. The error is met ($1.2\times10^{-4}$ at $h = \SI{0.8}{mm}$), the order is not:
+$2.26$, because the errors on the five meshes are $3.5\times10^{-3}$, $4.4\times10^{-4}$, $5.9\times10^{-4}$,
+$2.3\times10^{-4}$, $1.2\times10^{-4}$, the \SI{1.25}{mm} mesh worse than the \SI{1.6}{mm} one. Check~18.7 asks for a
+decreasing $\abs{S_{11}}$, and it rises from $7.2\times10^{-6}$ to $1.8\times10^{-5}$ on the finest mesh. The diagnosis:
+Gmsh meshes at different $h$ are not refinements of one another, and on unstructured tetrahedra the constant of the
+discrete dispersion changes from mesh to mesh. At errors of $10^{-4}$ this scatter is as large as the $h^4$ decrease
+between levels only $25\,\%$ apart. At order one the same scatter existed but was small beside an $h^2$ error.
+
+To test this diagnosis, check~18.13 was added after the failure: the same code on \emph{nested} structured meshes,
+where halving $h$ keeps the pattern of the mesh and therefore the error constant. It gives orders $3.3$ and then $4.30$
+(\cref{fig:f3-order2}b), and $\abs{S_{11}}$ falls twenty- to forty-fold per halving: the element converges at the
+theoretical rate. Because its numbers were seen in a probe before it was written, 18.13 is a diagnosis, not a blind
+test, and 18.6 and 18.7 stay in the record as failures with unchanged targets. The accuracy targets of 18.6--18.8 and
+18.12 were themselves informed by development probes, as the script's docstring states.
+
+\subsection{What is not verified here}
+
+The checks of this chapter use one mode per port, rectangular metal guides, and smooth fields. Ports with several modes,
+TEM and quasi-TEM ports in 3D (a microstrip or a coax feed), dispersive materials and re-entrant metal edges are not
+exercised by checks 6, 7, 8, 16 and 18. The microstrip line is the subject of check~9 and \cref{ch:channel}, and the
+re-entrant edges of the combiner of checks 11 to 13, 17 and 20, in \cref{ch:combiner}.
+
+\begin{insummary}
+The empty guide converges to $\ee^{-\jj\beta L}$ at second order (error $8.1\times10^{-3}$ on \num{128000} edges), the
+slab to its exact formula including phase ($8.7\times10^{-3}$), both half models and a rotated model agree, and these
+phase comparisons test the time convention. Reciprocity and unitarity hold to $10^{-14}$ on asymmetric 2- and 3-ports.
+Lossy walls reproduce Pozar's attenuation to $1.3\,\%$ at order $2.2$, $\delta\beta = \alpha_c$, and the energy identity
+to $10^{-11}$. Two first-run failures were errors of the tests, fixed without changing the targets. At second order the
+port modes converge at order four (TE$_{10}$ to $2\times10^{-11}$), the slab and the lossy walls improve by one to two
+digits, and three sub-checks fail for understood reasons: polygonal circles cap the coax impedance, and unstructured
+meshes hide the order four that nested meshes show.
+\end{insummary}
+
+%======================================================================================================================
+\section{A map of the code}
+\label{sec:f3-code}
+
+\Cref{tab:f3-code} maps the steps of this chapter to the code. The port modes come from \code{sifem.portmodes}
+(\cref{ch:ports}); the 3D modules contain no reused code.
+
+\begin{table}[!htb]
+  \centering
+  \caption{Where each step lives in the code (package \code{sifem}).}
+  \label{tab:f3-code}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.38\linewidth}X@{}}
+    \toprule
+    Function & Role\\
+    \midrule
+    \code{mesh3d.generate}, \code{box\_guide}, \code{polygon\_prism} & Gmsh geometry to tetrahedra, regions, named
+      surfaces; material blocks and PEC holes\\
+    \code{mesh3d.Mesh3D} & sorted tetrahedra, global edges (lower to higher node), boundary faces and their owners;
+      \code{select\_plane} picks port and wall faces geometrically; \code{transformed} rotates a mesh\\
+    \code{fem3d.element\_matrices}, \code{assemble\_regions} & $\Mat K$ \eqref{eq:f3-K} and $\Mat T$ \eqref{eq:f3-T} per
+      tetrahedron, vectorised; $\Mat K_r$, $\Mat T_r$ per region\\
+    \code{fem3d.Port} & port faces, integration line, number of modes, impedance multiplier\\
+    \code{fem3d.Problem} & materials, PEC/PMC/impedance faces, port geometry and 2D port meshes; \code{system} builds
+      the bordered matrix \eqref{eq:f3-bordered}; \code{solve}, \code{sweep}\\
+    \code{fem3d.Solution} & $\Mat S$ \eqref{eq:f3-S}, $\beta$, impedances, cost statistics; \code{E\_at},
+      \code{wall\_loss} \eqref{eq:f3-wallloss}, \code{wall\_loss\_perturbation} \eqref{eq:f3-powerloss}, with
+      superposition weights\\
+    \code{fem3d.ImpedanceWall}, \code{surface\_impedance}, \code{face\_mass\_matrices}, \code{wall\_faces} & Leontovich
+      walls: $Z_s$ \eqref{eq:f3-Zs} and the face mass matrix \eqref{eq:f3-M}\\
+    \code{sparams.deembed}, \code{renormalize} & reference-plane shift \eqref{eq:f3-deembed}; change of reference
+      impedance\\
+    \code{sparams.reciprocity\_error}, \code{unitarity\_error}, \code{sigma\_max}, \code{absorbed\_power} & the metrics of
+      \cref{sec:f3-sym,sec:f3-zs}\\
+    \code{sparams.write\_touchstone}, \code{read\_touchstone} & Touchstone I/O through scikit-rf\\
+    \code{nedelec2.Dofs2}, \code{element\_matrices2}, \code{setup\_order2} & second-order basis
+      \eqref{eq:f3-basis2}: global numbering of edge and face unknowns, discrete gradient, exact element and face mass
+      matrices; set-up used by \code{fem3d.Problem(\dots, order=2)}\\
+    \code{portmodes2} & second-order port modes in the matching 2D space; \code{PortMode2.u\_vector}\\
+    \code{checks/check\_06}, \code{07}, \code{08}, \code{16}, \code{18}, \code{19} & the checks of \cref{sec:f3-verification}\\
+    \code{book/scripts/ch07\_*.py} & data of the figures and numbers of this chapter\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The empty guide of check~6 takes a few lines. The call below meshes it, defines the two ports with upward integration
+lines, and sweeps the band:
+\begin{center}
+\begin{minipage}{0.92\linewidth}
+\small
+\begin{verbatim}
+a, b, L = 10.668e-3, 4.318e-3, 30e-3
+m = mesh3d.box_guide(a, b, L, h=0.5e-3)
+p1 = fem3d.Port(m.select_plane((0, 0, 0), (0, 0, 1)),
+                vline=((a/2, 0, 0), (a/2, b, 0)))
+p2 = fem3d.Port(m.select_plane((0, 0, L), (0, 0, 1)),
+                vline=((a/2, 0, L), (a/2, b, L)))
+freqs = np.linspace(18e9, 26e9, 5)
+S, beta, last = fem3d.Problem(m, [p1, p2]).sweep(freqs)
+\end{verbatim}
+\end{minipage}
+\end{center}
+Every boundary face that is not a port is PEC by default; a dielectric block is one more argument of \code{box\_guide}
+and an entry of \code{eps\_r}, and lossy walls one \code{ImpedanceWall}.
+
+\begin{insummary}
+\code{mesh3d} turns Gmsh geometry into sorted tetrahedra and oriented edges; \code{fem3d} assembles the edge-element
+matrices, builds the bordered system with the port modes of \code{portmodes}, solves it with SuperLU and post-processes
+fields and losses; \code{sparams} shifts reference planes, measures reciprocity, unitarity and passivity, and writes
+Touchstone files. \code{nedelec2} and \code{portmodes2} supply the second-order elements and port modes behind the
+option \code{order=2}.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item Eliminating $\Hv$ gives $\curl(\mu_{\mathrm r}^{-1}\curl\Ev) - k_0^2\epsr\Ev = 0$; its weak form, from
+    $\divg(\vec A\times\vec F) = \vec F\cdot\curl\vec A - \vec A\cdot\curl\vec F$, makes PEC essential, PMC and
+    interfaces natural, and leaves boundary terms only on ports and impedance walls.
+  \item Whitney edge functions $\lambda_i\grad\lambda_j - \lambda_j\grad\lambda_i$ have edge voltages as unknowns, are
+    tangentially continuous with a free normal component, and contain the discrete gradients exactly (de Rham), which
+    removes spurious solutions.
+  \item A waveport adds a rank-one block $(\jj\omega\mu_0/N)\vec u\vec u^\T$ and a source $2\jj\omega\mu_0a\vec u$;
+    kept as a bordered system it stays sparse, and $S_{mq} = c_m - \delta_{mq}$.
+  \item The matrix is complex symmetric: $\Mat S = \Mat S^\T$ on every mesh, and $\Mat S$ is unitary on every mesh
+    without loss. A wrong sign of time returns $\overline{\Mat S}$, which passes both; only phase comparisons test it.
+  \item Metal walls enter as $\nv\times\Ev = Z_s\Hv_t$, $Z_s = (1+\jj)R_s$, a surface mass term; the discrete energy
+    balance gives the wall loss exactly; TE$_{10}$ in copper WR42 loses \SI{0.39}{dB/m} at \SI{20}{GHz}.
+  \item Sparse LU in symmetric mode; for a guide, fill $\sim n^{5/3}$ and time $\sim n^{7/3}$; memory limits the mesh to
+    about \num{150000} edges here.
+  \item The error of $\Mat S$ is a phase error, $\Order(h^2)$ but growing with electrical length (pollution); re-entrant
+    edges reduce the rate.
+  \item Second-order (first-kind, 20-function) elements make $\Mat S$ converge as $h^4$, because $\Mat S$ is stationary
+    and the energy error is $\Order(h^2)$; vertices sorted for edges and faces remove all orientation signs; the empty
+    guide needs \SI{2.6}{\%} of the LU memory of order one for a better answer.
+  \item Verified against exact answers: empty guide and slab to below $10^{-2}$ in complex S, half models, Pozar's
+    attenuation to $1.3\,\%$.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+Edge elements on tetrahedra were introduced by \textcite{Nedelec1980}; \textcite{Bossavit1988} recognised them as the
+Whitney forms of \textcite{Whitney1957} and explained their geometry, and his book \parencite{Bossavit1998} develops the
+complementarity and de Rham structure behind them. \textcite{Webb1993} is a short, engineer-oriented account of what
+edge elements do and why. For the mathematics of Maxwell finite elements (the space $H(\mathrm{curl})$, error estimates,
+discrete compactness), \textcite{Monk2003} is the reference. \textcite{Jin2014} covers the 3D vector finite element
+method for scattering and waveguide problems, including port conditions, with the element matrices worked out. The
+surface-impedance condition is analysed by \textcite{Senior1960}; the TE$_{10}$ attenuation and the transmission-line
+treatment of the slab are in \textcite{Pozar2012}, and waveguide modes and their orthogonality in \textcite{Collin2001}.
+Pollution and the dispersion of the finite element wave are analysed by \textcite{IhlenburgBabuska1995}. On sparse
+direct solvers, \textcite{Davis2006} is a compact textbook, \textcite{George1973} and \textcite{LiptonRoseTarjan1979}
+give the nested-dissection bounds, and \textcite{Li2005} describes SuperLU.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[Traces of a Whitney function]
+  For the corner tetrahedron of \cref{ex:f3-corner}, compute the tangential trace of $\vec N_{01} = (1-y-z, x, x)$ on
+  each of its four faces. Check that it vanishes on the two faces that do not contain the edge $(0,1)$, and that on the
+  face $z = 0$ it equals the 2D Whitney function $\lambda_0\grad\lambda_1 - \lambda_1\grad\lambda_0$ of the triangle
+  $\vec p_0\vec p_1\vec p_2$.
+  \answer{On $z = 0$: $(1-y, x, 0)$ in-plane, the 2D function with $\lambda_0 = 1-x-y$, $\lambda_1 = x$; on $y = 0$:
+    $(1-z, 0, x)$; on $x = 0$ and on $x+y+z = 1$ the field is normal.}
+\end{exercise}
+
+\begin{exercise}[A mass-matrix entry]
+  Use \cref{eq:f3-T} to compute $T_{(01),(02)}$ and $T_{(01),(23)}$ for the corner tetrahedron and compare with
+  \cref{ex:f3-elem}. Why is the second one zero?
+  \answer{$\tfrac{1}{120}(0\cdot2 + 1 + 1 + 3) = \tfrac{1}{24}$, i.e.\ $2.5/60$; the second is $0$ because $\vec N_{01}$
+    and $\vec N_{23}$ happen to be orthogonal in the mass inner product for this symmetric tetrahedron.}
+\end{exercise}
+
+\begin{exercise}[Reciprocity with unequal norms]
+  From $S_{mq} + \delta_{mq} = (2\jj\omega\mu_0/N_m)\vec u_m^\T\Mat A^{-1}\vec u_q$, show that $N_mS_{mq} = N_qS_{qm}$
+  for any norms. What does this mean for a two-port whose second port is in a lossy medium?
+  \answer{$\Mat A^{-1}$ is symmetric. $S_{21}/S_{12} = N_1/N_2\ne1$: the pseudo-wave S-matrix is not symmetric, though
+    the structure is reciprocal.}
+\end{exercise}
+
+\begin{exercise}[When a phase test cannot see the sign error]\label{exer:f3-conj}
+  For the empty WR42 section of \SI{30}{mm}, find the frequencies of the band \SIrange{18}{26}{GHz} at which
+  $\ee^{+\jj\beta L} = \ee^{-\jj\beta L}$. How should the test frequencies of check~6 be chosen?
+  \answer{$\beta L = n\pi$: $n = 3$ at \SI{20.55}{GHz}, $n = 4$ at \SI{24.43}{GHz}. Use several frequencies, not close to
+    these; check~6 uses 18, 20, 22, 24 and \SI{26}{GHz}, where $\abs{2\sin\beta L}\ge0.65$.}
+\end{exercise}
+
+\begin{exercise}[The loss of the combiner walls]
+  The combiner of \cref{ch:combiner} is about \SI{64}{mm} long and made of aluminium. Estimate with \cref{eq:f3-alphac} the insertion loss of the walls
+  at \SI{20}{GHz}, in dB, for a wave that crosses it once.
+  \answer{$0.479\times0.064\approx\SI{0.031}{dB}$.}
+\end{exercise}
+
+\begin{exercise}[Pollution]
+  Using \cref{eq:f3-dispersion}, how must the mesh size change to keep the error of $S_{21}$ fixed if the guide of
+  check~6 is made ten times longer? By what factor does the number of unknowns grow, and, with the cost law
+  \eqref{eq:f3-fill} for a guide (front width fixed by the cross-section), the factorisation time?
+  \hint{The error is $\propto Lh^2$; $n\propto Lh^{-3}$; with $s\propto h^{-2}$ the time is $\propto ns^2$.}
+  \answer{$h\to h/\sqrt{10}$; $n$ grows by $10\cdot10^{3/2}\approx316$; the time by $316\cdot10^2\approx3\times10^4$.}
+\end{exercise}
+
+\begin{exercise}[Counting second-order unknowns]
+  In a large tetrahedral mesh, each interior face is shared by two tetrahedra, and there are about $1.27$ edges per
+  tetrahedron (the empty guide of check~6). Estimate the number of faces per tetrahedron, and hence the number of
+  unknowns per tetrahedron at order one and at order two. Suppose the errors are $(h/\ell)^2$ at order one and
+  $(h/\ell)^4$ at order two, with the same length $\ell$. For an error of $10^{-2}$, by what factor may $h$ grow at order
+  two, and how do the numbers of unknowns compare?
+  \hint{Order one: one unknown per edge; order two: two per edge and two per face. The number of tetrahedra scales as
+    $h^{-3}$.}
+  \answer{About $4/2 = 2$ faces per tetrahedron; $1.27$ and $2\times1.27 + 2\times2\approx6.5$ unknowns per tetrahedron.
+    $h_1/\ell = 0.1$, $h_2/\ell = 0.32$: $h$ grows by $3.2$, the number of tetrahedra falls by $3.2^3\approx32$, and the
+    unknowns by $32\times1.27/6.5\approx6$.}
+\end{exercise}

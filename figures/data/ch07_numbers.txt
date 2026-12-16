@@ -1,0 +1,38 @@
+corner tet: volume 0.166667 (1/6 = 0.166667)
+edges (local): (01) (02) (03) (12) (13) (23)
+K * 3 (curl-curl, times 3):
+[[ 4. -2. -2.  2.  2.  0.]
+ [-2.  4. -2. -2.  0.  2.]
+ [-2. -2.  4.  0. -2. -2.]
+ [ 2. -2.  0.  2.  0.  0.]
+ [ 2.  0. -2.  0.  2.  0.]
+ [ 0.  2. -2.  0.  0.  2.]]
+T * 60 (mass, times 60):
+[[ 5.   2.5  2.5  0.   0.   0. ]
+ [ 2.5  5.   2.5  0.   0.   0. ]
+ [ 2.5  2.5  5.   0.   0.   0. ]
+ [ 0.   0.   0.   2.   0.5 -0.5]
+ [ 0.   0.   0.   0.5  2.   0.5]
+ [ 0.   0.   0.  -0.5  0.5  2. ]]
+line-integral matrix int_f N_e . dl: max |LI - I| = 2.2e-16
+mass matrix vs quadrature: max |T - Tq| = 6.9e-18
+curl N_01 = [ 0. -2.  2.], K_(01,01) = V |curl|^2 = 1.333333 (4/3)
+T_(01,01) = 0.083333 (1/12 = 0.083333)
+K D g = 0: max |K D g| = 0.0e+00; |T D g| = 0.032
+rank K = 3 (6 edges - 3 independent gradients), rank T = 6
+WR42: f_c = 14.0510 GHz, k0 = 419.169, kc = 294.488, beta = 298.295 rad/m, lambda_g = 21.064 mm, lambda0 = 14.990 mm
+L = 30 mm: beta L = 8.9488 rad = 512.73 deg = 152.73 deg mod 360; S21 = -0.88886-0.45817j; |exp(+j bL) - exp(-j bL)| = 2|sin bL| = 0.9163
+  f = 18 GHz: beta = 235.79 rad/m, beta L(30 mm) = 7.074 rad, lambda_g = 26.65 mm
+  f = 26 GHz: beta = 458.49 rad/m, beta L(30 mm) = 13.755 rad, lambda_g = 13.70 mm
+beta L = 3 pi (30 mm) at f = 20.546 GHz
+beta L = 4 pi (30 mm) at f = 24.431 GHz
+TE20 decay at 20 GHz: alpha = 413.7 Np/m, 1/alpha = 2.42 mm
+1D dispersion model, (k h)^2/24 at h = 0.65 mm, 20 GHz: 1.57e-03; times beta L (30 mm): 1.40e-02
+slab eps 4, d 3 mm, 20 GHz: beta2 = 784.91 rad/m, beta2 d = 2.3547 rad = 134.92 deg, Z1 = 529.39 Ohm, Z2 = 201.19 Ohm, Gamma(interface) = -0.4492
+  at the slab faces: S11 = -0.51970+0.34415j (|.| 0.6233, 146.49 deg), S21 = -0.43175-0.65197j (|.| 0.7820, -123.51 deg)
+  with 3 mm feeds: S11 = 0.44883+0.43253j (43.94 deg), S21 = -0.54262+0.56306j (133.94 deg); |S11|^2+|S21|^2 = 1.000000000000
+  |S11| over 18-26 GHz: min 0.0002 at 25.95 GHz, max 0.7505 at 18.00 GHz
+Cu sigma 5.80e+07: delta = 0.4673 um, R_s = 0.03690 Ohm, |Z_s|/eta0 = 1.39e-04, alpha_c = 0.04461 Np/m = 0.3875 dB/m; 40 mm: 0.01550 dB, power absorbed 1-exp(-2 alpha L) = 0.00356; wall term w mu0/|Zs| h(0.5mm) = 1513 vs 1/h = 2000
+   loss split: side walls 0.285, broad walls 0.715
+Al sigma 3.80e+07: delta = 0.5773 um, R_s = 0.04558 Ohm, |Z_s|/eta0 = 1.71e-04, alpha_c = 0.05511 Np/m = 0.4787 dB/m; 40 mm: 0.01915 dB, power absorbed 1-exp(-2 alpha L) = 0.00440; wall term w mu0/|Zs| h(0.5mm) = 1225 vs 1/h = 2000
+   loss split: side walls 0.285, broad walls 0.715

@@ -1,0 +1,15 @@
+static 50 Ohm line: w = 0.9178 mm, Z0 = 50.001 Ohm, eps_eff = 3.2576
+C = 120.407 pF/m, L_ext = 301.032 nH/m, C0 = 1/(c^2 L_ext) = 36.961 pF/m, C/C0 = 3.2576
+electric filling factor of the substrate q = eps_r (C - C0)/((eps_r - 1) C) = 0.8969; geometric (eps_eff - 1)/(eps_r - 1) = 0.6640
+G(1 GHz): complex static solve 13.399 mS/m; affine (secant) model of the line model 13.570 mS/m (+1.27%); omega C tan d = 15.131 mS/m
+f = 0 GHz: R = 0.556 Ohm/m, L = 600.32 nH/m
+f = 0.001 GHz: R = 0.716 Ohm/m, L = 327.41 nH/m
+f = 1 GHz: R = 9.388 Ohm/m, L = 302.81 nH/m
+f = 10 GHz: R = 29.843 Ohm/m, L = 301.79 nH/m
+f = 20 GHz: R = 42.364 Ohm/m, L = 301.65 nH/m
+f = 25 GHz: R = 47.443 Ohm/m, L = 301.61 nH/m
+line model at 0.001 GHz: C = 129.91 pF/m, G = 0.014 mS/m, tan d_eff = G/(omega C) = 0.0166
+line model at 1 GHz: C = 120.41 pF/m, G = 13.570 mS/m, tan d_eff = G/(omega C) = 0.0179
+line model at 10 GHz: C = 117.24 pF/m, G = 134.924 mS/m, tan d_eff = G/(omega C) = 0.0183
+line model at 20 GHz: C = 116.29 pF/m, G = 268.119 mS/m, tan d_eff = G/(omega C) = 0.0183
+R slope (log-log) over 5-20 GHz: 0.505

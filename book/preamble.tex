@@ -1,0 +1,139 @@
+% Preamble of the si-fem book (packages, colours, environments, macros).
+% Shared by every chapter; edit here, not in the chapter files.
+
+% ---------------------------------------------------------------- fonts, page
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper, textwidth=150mm, textheight=235mm, headsep=8mm, footskip=12mm]{geometry}
+\usepackage{microtype}
+\raggedbottom
+\usepackage[english]{babel}
+\usepackage{csquotes}
+
+% running heads: small, not upper-case (long section titles fit)
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE,RO]{\small\thepage}
+\fancyhead[RE]{\small\nouppercase{\leftmark}}
+\fancyhead[LO]{\small\nouppercase{\rightmark}}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+% ---------------------------------------------------------------- mathematics
+\usepackage{amsmath, amssymb, mathtools}
+\usepackage{amsthm}
+\usepackage{bm}
+\usepackage[per-mode=symbol, separate-uncertainty=true]{siunitx}
+\DeclareSIUnit\ohm{\Omega}
+
+% ---------------------------------------------------------------- graphics
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, calc, patterns, decorations.pathreplacing, positioning, 3d, perspective}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepgfplotslibrary{groupplots, fillbetween, colormaps}
+\usepackage{booktabs, array, tabularx}
+\usepackage[font=small, labelfont=bf, margin=4mm]{caption}
+\usepackage{subcaption}
+\usepackage[most]{tcolorbox}
+
+% ---------------------------------------------------------------- colours
+% A small, colour-blind-safe palette (Okabe--Ito hues); every plot and schematic uses these names.
+\definecolor{sblue}{RGB}{0,114,178}
+\definecolor{sred}{RGB}{213,94,0}
+\definecolor{sgreen}{RGB}{0,158,115}
+\definecolor{sorange}{RGB}{230,159,0}
+\definecolor{sgray}{RGB}{110,110,110}
+\colorlet{conductor}{sorange!70!black}
+\colorlet{substrate}{sgreen!18}
+\colorlet{dielectric}{sblue!12}
+
+\pgfplotsset{
+  every axis/.append style={tick label style={font=\footnotesize}, label style={font=\small},
+    legend style={font=\footnotesize, draw=sgray!50, fill=white, fill opacity=0.9, text opacity=1},
+    grid style={sgray!25, line width=0.3pt}},
+  sifem/.style={grid=major, width=0.9\linewidth, height=0.6\linewidth},
+  % fixed-point labels (0.1, 0.3, 1, ...) on a logarithmic x axis only
+  fixed log x/.style={xticklabel={\pgfmathparse{exp(\tick)}\pgfmathprintnumber[fixed, precision=1]{\pgfmathresult}}},
+}
+
+% ---------------------------------------------------------------- bibliography
+\usepackage[backend=biber, style=authoryear-comp, maxcitenames=2, maxbibnames=10, uniquename=false,
+  uniquelist=false, giveninits=true, doi=true, isbn=false, url=false, eprint=false, dashed=false]{biblatex}
+\addbibresource{refs.bib}
+\addbibresource{refs_ch01.bib}
+\addbibresource{refs_ch02.bib}
+\addbibresource{refs_ch05.bib}
+\addbibresource{refs_ch06.bib}
+\addbibresource{refs_ch07.bib}
+\addbibresource{refs_ch08.bib}
+\addbibresource{refs_ch09.bib}
+
+% ---------------------------------------------------------------- links, references (load last)
+\usepackage[colorlinks=true, linkcolor=sblue, citecolor=sgreen!70!black, urlcolor=sblue,
+  bookmarksnumbered=true, pdftitle={si-fem: finite elements for signal integrity}]{hyperref}
+\usepackage[capitalise, noabbrev]{cleveref}
+
+% ---------------------------------------------------------------- theorem-like environments
+\theoremstyle{definition}
+\newtheorem{example}{Example}[chapter]
+\newtheorem{exercise}{Exercise}[chapter]
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}[chapter]
+\crefname{example}{Example}{Examples}
+\crefname{exercise}{Exercise}{Exercises}
+\crefname{remark}{Remark}{Remarks}
+% examples end with a small marker so that the text after them is clearly separated
+\AtEndEnvironment{example}{\hfill$\triangleleft$}
+
+% key points: a boxed list at the end of each chapter
+\newtcolorbox{keypoints}[1][Key points]{enhanced, colback=sblue!4, colframe=sblue!70!black,
+  boxrule=0.6pt, arc=1.5pt, left=2mm, right=2mm, top=1mm, bottom=1mm, fonttitle=\bfseries, title=#1,
+  before upper={\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\topsep}{0pt}\setlength{\parsep}{0pt}}, after upper={\end{itemize}}}
+
+% "In short." box closing every section: 2-4 sentences, what to remember
+\newtcolorbox{insummary}{enhanced, colback=sgray!7, colframe=sgray!70, boxrule=0.5pt, arc=1pt,
+  left=2mm, right=2mm, top=1mm, bottom=1mm, before skip=8pt, after skip=10pt,
+  before upper={\textbf{In short.}\ }}
+
+% notation table at the start of a chapter
+\newenvironment{notation}{\par\smallskip\small\noindent\tabularx{\linewidth}{@{}>{$}l<{$}X@{}}\toprule
+  \text{Symbol} & Meaning\\\midrule}{\bottomrule\endtabularx\par\medskip}
+
+% answers and hints of exercises
+\newcommand{\hint}[1]{\par\smallskip\noindent{\small\textit{Hint.} #1}}
+\newcommand{\answer}[1]{\par\smallskip\noindent{\small\textit{Answer.} #1}}
+
+% ---------------------------------------------------------------- macros
+\renewcommand{\vec}[1]{\bm{#1}}                 % vectors are bold
+\newcommand{\Ev}{\vec{E}}
+\newcommand{\Hv}{\vec{H}}
+\newcommand{\Dv}{\vec{D}}
+\newcommand{\Bv}{\vec{B}}
+\newcommand{\Jv}{\vec{J}}
+\newcommand{\Av}{\vec{A}}
+\newcommand{\nv}{\vec{n}}
+\newcommand{\xv}{\vec{x}}
+\newcommand{\zh}{\hat{\vec{z}}}
+\newcommand{\jj}{\mathrm{j}}                    % imaginary unit (engineering convention, e^{+j omega t})
+\newcommand{\dd}{\mathrm{d}}                    % upright differential
+\newcommand{\ee}{\mathrm{e}}                    % upright Euler number
+\newcommand{\grad}{\nabla}
+\newcommand{\curl}{\nabla\times}
+\newcommand{\divg}{\nabla\cdot}
+\newcommand{\gradt}{\nabla_{\!t}}               % transverse gradient
+\newcommand{\Mat}[1]{\mathbf{#1}}               % matrices: upright bold
+\newcommand{\T}{\mathsf{T}}                     % transpose
+\newcommand{\abs}[1]{\left\lvert #1\right\rvert}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\newcommand{\epsr}{\varepsilon_{\mathrm r}}
+\newcommand{\epseff}{\varepsilon_{\mathrm{eff}}}
+\newcommand{\tand}{\tan\delta}
+\newcommand{\Order}{\mathcal{O}}
+\newcommand{\code}[1]{\texttt{#1}}
+\DeclareMathOperator{\Real}{Re}
+\DeclareMathOperator{\Imag}{Im}

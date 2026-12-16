@@ -1,0 +1,14 @@
+static (thick strip w = 0.91783 mm): C = 120.406 pF/m, C0 = 36.961 pF/m, L_ext = 301.032 nH/m, G(1 GHz) = 13.3993 mS/m, Z0 = 50.001 Ohm, eps_eff = 3.2576
+eddy mesh 96690 nodes
+R_dc = 0.5564 Ohm/m (strip alone 1/(sigma w t) = 0.5367); L(DC) = 600.33 nH/m
+0.001 GHz: R = 0.716 Ohm/m (one-face estimate R_s/w = 0.284), L = 327.415 nH/m, strip share 81.6 %, omega (L - L_ext) / R = 0.231
+0.1 GHz: R = 2.976 Ohm/m (one-face estimate R_s/w = 2.843), L = 306.040 nH/m, strip share 76.8 %, omega (L - L_ext) / R = 1.057
+1 GHz: R = 9.388 Ohm/m (one-face estimate R_s/w = 8.989), L = 302.812 nH/m, strip share 76.7 %, omega (L - L_ext) / R = 1.191
+2 GHz: R = 13.287 Ohm/m (one-face estimate R_s/w = 12.712), L = 302.374 nH/m, strip share 76.7 %, omega (L - L_ext) / R = 1.270
+5 GHz: R = 21.051 Ohm/m (one-face estimate R_s/w = 20.100), L = 301.985 nH/m, strip share 76.7 %, omega (L - L_ext) / R = 1.423
+8 GHz: R = 26.669 Ohm/m (one-face estimate R_s/w = 25.424), L = 301.844 nH/m, strip share 76.7 %, omega (L - L_ext) / R = 1.532
+10 GHz: R = 29.843 Ohm/m (one-face estimate R_s/w = 28.425), L = 301.788 nH/m, strip share 76.7 %, omega (L - L_ext) / R = 1.593
+16 GHz: R = 37.838 Ohm/m (one-face estimate R_s/w = 35.955), L = 301.689 nH/m, strip share 76.7 %, omega (L - L_ext) / R = 1.746
+20 GHz: R = 42.364 Ohm/m (one-face estimate R_s/w = 40.199), L = 301.649 nH/m, strip share 76.8 %, omega (L - L_ext) / R = 1.831
+25 GHz: R = 47.443 Ohm/m (one-face estimate R_s/w = 44.944), L = 301.613 nH/m, strip share 76.8 %, omega (L - L_ext) / R = 1.925
+log-log slope of R over 5-25 GHz: 0.505

@@ -1,0 +1,1652 @@
+% Chapter 8: case study, the 20 GHz WR42 waveguide combiner of the Ansys HFSS getting-started tutorial (milestone M3b;
+% modules combiner, hplane2d; checks 11, 12, 13, 17, 20). Numbers: RESULTS.md and out/check_11/12/13/17.json via
+% book/scripts/ch08_extract.py (figures/data/ch08_numbers.txt, ch08_s3d.dat, ch08_conv_*.dat, ch08_wide.dat) and
+% book/scripts/ch08_ref2d.py (figures/data/ch08_s2d.dat, run on the desktop). Field maps: figures/m3b_field.png
+% (check 12) and figures/m3b_2d_field.png (check 17). Second-order 3D results (check 20): out/check_20.json via
+% book/scripts/ch08_p2.py (figures/data/ch08_conv_3d_p2.dat, ch08_p2.txt).
+\chapter{Case study: the \texorpdfstring{\SI{20}{GHz}}{20 GHz} waveguide combiner}
+\label{ch:combiner}
+
+A satellite transmitter at \SI{20}{GHz} needs more power than a single solid-state amplifier can give. The usual
+answer is to build two amplifiers and add their outputs. Adding two microwave signals is not as simple as joining two
+wires: the two waves interfere, and unless their amplitudes and phases are right, part of the power goes back into the
+amplifiers or into a branch where nobody wants it. The device that adds them properly is a \emph{power combiner}, a
+passive junction designed so that the two waves interfere constructively at one output and destructively everywhere
+else. This chapter computes one such junction from Maxwell's equations, as completely and as honestly as we can.
+
+The device is the waveguide combiner of the Ansys tutorial \emph{Getting Started with HFSS: 20 GHz Waveguide
+Combiner} \parencite{AnsysCombiner2025}, which the reader of an HFSS manual meets on day one. It is a four-port junction
+cut into WR42 rectangular waveguide (\cref{fig:cb-outline}). We chose it for three reasons. It is a genuine
+three-dimensional device with sharp metal corners, a step beyond the straight guides of \cref{ch:fem3d}. Its design
+target is a number that can be checked: the frequency at which it splits the power exactly in half. And the tutorial
+publishes the answer of a commercial solver, so we can ask the question a signal-integrity engineer asks every week:
+\emph{does our solver agree with HFSS, and if not, who is right?}
+
+The answer turned out to be more interesting than a yes. Our first three-dimensional result agreed with HFSS to
+\SI{11}{MHz}, a relative difference of $5\times10^{-4}$, which looked like a triumph. An independent reference,
+accurate to a fraction of a kilohertz, later showed that both numbers were wrong by about \SI{45}{} to \SI{57}{MHz} in
+the same direction, and that the agreement was a coincidence. Most of this chapter explains how we found out, why the
+three-dimensional solver converges slowly on this device, and what it takes to make a comparison with a commercial
+solver mean something.
+
+The plan is as follows. We first explain what a quadrature hybrid does and work out by hand how it adds two waves
+(\cref{sec:cb-device}). We then describe the geometry and its waveguide modes (\cref{sec:cb-geometry}) and the model:
+half height, symmetry plane, ports, integration lines and port numbering (\cref{sec:cb-model}). \Cref{sec:cb-pec}
+presents the three-dimensional results with perfectly conducting walls, including the sign of the quadrature phase,
+derived by an even--odd argument, and \cref{sec:cb-conv} studies their convergence, the corner singularity that
+slows it down, and how second-order elements on suitably graded meshes overcome it. \Cref{sec:cb-2d} derives an exact two-dimensional reduction of the problem and solves it with
+high-order elements to obtain the reference. \Cref{sec:cb-al} adds the aluminium walls of the HFSS model, and
+\cref{sec:cb-hfss} compares everything with HFSS, with both uncertainties, and lists what still fails. The port modes
+used throughout are those of \cref{ch:ports}; the three-dimensional solver, its waveport condition and its
+surface-impedance walls are those of \cref{ch:fem3d}. We do not repeat them here.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=0.0038cm, y=0.0038cm]
+    % full outline (44 vertices, mil): vertices 2..23 of the half outline (y < 0), then their mirror images
+    \def\outline{(0,-53)--(-147,-53)--(-474,-367)--(-474,-710)--(-944,-710)--(-944,-1130)--(-369,-1130)--(-27,-792)
+      --(-27,-467)--(83,-467)--(146,-433)--(255,-433)--(337,-411)--(427,-411)--(506,-523)--(682,-523)--(915,-683)
+      --(1562,-683)--(1562,-263)--(1073,-263)--(858,-53)--(612,-53)--(612,53)--(858,53)--(1073,263)--(1562,263)
+      --(1562,683)--(915,683)--(682,523)--(506,523)--(427,411)--(337,411)--(255,433)--(146,433)--(83,467)--(-27,467)
+      --(-27,792)--(-369,1130)--(-944,1130)--(-944,710)--(-474,710)--(-474,367)--(-147,53)--(0,53)--cycle}
+    \fill[dielectric] \outline;
+    \draw[thick] \outline;
+    % coupling slot (interior, dashed) and septa
+    \draw[sgray, densely dashed] (0,0) -- (612,0);
+    \node[font=\scriptsize, sgray, fill=dielectric, inner sep=1pt] at (306,0) {slot};
+    \node[font=\scriptsize, anchor=east] at (-160,0) {septum};
+    \draw[sgray, thin] (-160,0) -- (-10,0);
+    \node[font=\scriptsize, anchor=west] at (780,0) {septum};
+    % ports
+    \foreach \y/\l in {-920/1, 920/3} {
+      \draw[sred, line width=2.2pt] (-944,\y-210) -- (-944,\y+210);
+      \node[font=\small, sred, anchor=east] at (-990,\y) {\textbf{\l}};
+      \draw[thin] (-944,\y) circle (26); \fill (-944,\y) circle (8);
+    }
+    \foreach \y/\l in {-473/2, 473/4} {
+      \draw[sred, line width=2.2pt] (1562,\y-210) -- (1562,\y+210);
+      \node[font=\small, sred, anchor=west] at (1600,\y) {\textbf{\l}};
+      \draw[thin] (1562,\y) circle (26); \fill (1562,\y) circle (8);
+    }
+    % waves: inputs at 2 and 4, output at 1
+    \draw[sblue, very thick, -{Stealth[length=2mm]}] (2050,-473) -- (1800,-473) node[pos=0, right, font=\scriptsize] {$a_2$};
+    \draw[sblue, very thick, -{Stealth[length=2mm]}] (2050,473) -- (1800,473) node[pos=0, right, font=\scriptsize] {$a_4 = \jj a_2$};
+    \draw[sgreen!60!black, very thick, -{Stealth[length=2mm]}] (-1150,-920) -- (-1400,-920) node[left, font=\scriptsize] {$b_1$};
+    \node[font=\scriptsize, align=center] at (-1330,920) {isolated\\(load)};
+    % 270-degree corners
+    \foreach \p in {(0,-53),(0,53),(612,-53),(612,53),(-474,-710),(-474,710),(-27,-467),(-27,467)}
+      \fill[sgreen!70!black] \p circle (17);
+    % dimensions
+    \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (-944,-1260) -- node[below, font=\scriptsize] {\SI{2506}{mil} = \SI{63.7}{mm}} (1562,-1260);
+    \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (1180,-683) -- node[left, font=\scriptsize] {$a$} (1180,-263);
+    % axes
+    \draw[-{Stealth[length=1.4mm]}] (1250,-1080) -- (1450,-1080) node[right, font=\scriptsize] {$x$};
+    \draw[-{Stealth[length=1.4mm]}] (1250,-1080) -- (1250,-880) node[above, font=\scriptsize] {$y$};
+    \draw[thin] (1250,-1080) circle (20); \fill (1250,-1080) circle (6);
+    \node[font=\scriptsize, anchor=north east] at (1245,-1085) {$z$};
+  \end{tikzpicture}
+  \caption{The combiner seen from above, drawn from the vertex table of \cref{tab:cb-vertices} (the air volume, in
+    blue, is this outline extruded along $z$, out of the page). Red: the four waveports, each the full width $a =
+    \SI{420}{mil}$ of a WR42 guide, numbered as in the HFSS tutorial: ports 1 and 3 at the left end, 2 and 4 at the
+    right end, 1 and 2 on the same half ($y<0$). The circled dots are the integration lines, vertical segments from
+    the floor to the lid at the middle of each port face, all pointing along $+z$. Ports 2 and 4 are the inputs, port 1
+    the combined output, port 3 the isolated port, normally closed by a matched load. The two halves exchange power
+    through the coupling slot between the two metal septa. Green dots: the eight corners of interior angle
+    \ang{270}, where the magnetic field is singular (\cref{sec:cb-conv}).}
+  \label{fig:cb-outline}
+\end{figure}
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  a,\ b & width and full height of WR42, $a = \SI{420}{mil} = \SI{10.668}{mm}$, $b = \SI{170}{mil} = \SI{4.318}{mm}$;
+    the half model has height $b/2 = \SI{85}{mil}$\\
+  \text{mil} & a thousandth of an inch, \SI{25.4}{\micro m}\\
+  a_j,\ b_i & incident and outgoing power-wave amplitudes at port $j$, $i$ (\cref{ch:ports}); $\abs{a}^2$ in watts\\
+  S_{ij} & scattering parameter: wave leaving port $i$ for a unit wave entering port $j$\\
+  f_\times & crossing frequency, where $\abs{S_{12}} = \abs{S_{14}}$ (the exact 3\,dB split)\\
+  \Delta\phi & quadrature phase, $\arg S_{12} - \arg S_{14}$\\
+  T_e,\ T_o & even and odd transmissions, $S_{12}\pm S_{14}$\\
+  E_z(x,y),\ \psi & the vertical electric field of the 2D reduction, and its spatial profile with lossy walls\\
+  \alpha,\ \lambda & interior angle of a corner, and its singular exponent $\lambda = \pi/\alpha$\\
+  h,\ p & mesh size and polynomial degree of the elements\\
+  Z_s,\ R_s,\ \delta & surface impedance, surface resistance and skin depth of the aluminium walls\\
+  \Delta S & HFSS's convergence tolerance on any entry of $\Mat S$ between adaptive passes (\num{0.005} here)\\
+\end{notation}
+
+%======================================================================================================================
+\section{The device: a quadrature hybrid that adds two amplifiers}
+\label{sec:cb-device}
+
+\subsection{Why combine, and why it is delicate}
+
+A gallium-nitride amplifier at \SI{20}{GHz} delivers, say, \SI{10}{W} before it saturates or overheats. Two of them
+deliver \SI{20}{W} only if their outputs add without loss. Suppose we simply joined the two output guides in a
+Y-junction. If the two waves arrive in phase, the junction can pass them on; if they arrive with a phase difference, a
+part of the power is reflected back into the amplifiers, which detunes them, and in the worst case (opposite phases)
+nothing comes out at all. A good combiner must therefore do two things: add the waves completely when their phases are
+right, and send whatever does not add (because of imperfect phases or amplitudes, or a reflection from the antenna
+downstream) to a harmless place, a matched load, rather than back into the amplifiers.
+
+The device that does both is a four-port junction called a \emph{quadrature hybrid}, or 3\,dB \ang{90} coupler. Two
+ports take the two amplifiers, one delivers the sum, and the fourth, the \emph{isolated} port, carries a load that
+absorbs the rest. The waveguide version studied here is a descendant of the short-slot hybrid of
+\textcite{Riblet1952}: two parallel guides share a common wall, and a slot cut into that wall lets them exchange
+power over a short length.
+
+\subsection{The scattering matrix of an ideal hybrid}
+
+The behaviour of a four-port is summarised by its scattering matrix (\cref{ch:si}): with $a_j$ the amplitude of the
+wave entering port $j$ and $b_i$ that of the wave leaving port $i$, both scaled so that their squared magnitudes are
+powers, $b_i = \sum_jS_{ij}a_j$. We number the ports as in \cref{fig:cb-outline}: 2 and 4 are the inputs, 1 and 3 the
+outputs, and 1 and 2 lie on the same half of the device.
+
+An ideal quadrature hybrid has three properties. A wave entering an input splits equally between the two outputs, so
+the four transmissions have magnitude $1/\sqrt2$. Nothing is reflected, and nothing passes from one input to the other
+(or from one output to the other). And the wave that \emph{crosses} the slot, to the output on the other half, lags
+the wave that stays on its own half by a quarter period. With $\ee^{+\jj\omega t}$, a lag of a quarter period is a
+factor $\ee^{-\jj\pi/2} = -\jj$. Writing $\ee^{-\jj\phi_0}$ for the common phase of the through path, the ideal matrix
+is
+\begin{equation}
+  \Mat S_{\text{ideal}} = \frac{\ee^{-\jj\phi_0}}{\sqrt2}
+  \begin{pmatrix} 0 & 1 & 0 & -\jj\\ 1 & 0 & -\jj & 0\\ 0 & -\jj & 0 & 1\\ -\jj & 0 & 1 & 0 \end{pmatrix} .
+  \label{eq:cb-ideal}
+\end{equation}
+Read the second column: a unit wave entering port 2 leaves port 1 (same half, \enquote{through}) as
+$\ee^{-\jj\phi_0}/\sqrt2$ and port 3 (other half, \enquote{coupled}) as $-\jj\ee^{-\jj\phi_0}/\sqrt2$. The fourth
+column does the same for port 4, with the roles of 1 and 3 exchanged. The matrix is symmetric, $S_{ij} = S_{ji}$, as
+every reciprocal device must be (\cref{ch:fem3d}).
+
+Let us check by hand that \cref{eq:cb-ideal} conserves energy, that is, that it is unitary, $\Mat S^{\mathsf
+H}\Mat S = \Mat I$. Each column has two entries of magnitude $1/\sqrt2$, so its squared norm is $\tfrac12 + \tfrac12 =
+1$: all the power that enters leaves. Two columns must also be orthogonal. Columns 2 and 4 have their non-zero entries
+in rows 1 and 3; their inner product is
+\[
+  \overline{S_{12}}S_{14} + \overline{S_{32}}S_{34} = \tfrac12\bigl[(1)(-\jj) + (\overline{-\jj})(1)\bigr]
+  = \tfrac12(-\jj + \jj) = 0 .
+\]
+The common factor $\ee^{-\jj\phi_0}$ cancels in every such product. Columns 1 and 2 have no common non-zero row, so
+they are orthogonal trivially. The quarter-period phase is not a decoration: if the coupled wave had the same phase as
+the through wave, columns 2 and 4 would not be orthogonal, and the device would create energy. A lossless reciprocal
+four-port that splits power equally and is matched \emph{must} have the \ang{90} offset \parencite[sec.~7.1]{Pozar2012}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm, node distance=1cm,
+      pt/.style={circle, fill=black, inner sep=1.4pt},
+      br/.style={-{Stealth[length=2mm]}, thick}]
+    \node[pt, label={left:{\small port 2 (input)}}] (p2) at (0,0) {};
+    \node[pt, label={left:{\small port 4 (input)}}] (p4) at (0,2.4) {};
+    \node[pt, label={right:{\small port 1 (output)}}] (p1) at (5,0) {};
+    \node[pt, label={right:{\small port 3 (isolated)}}] (p3) at (5,2.4) {};
+    \draw[br, sblue] (p2) -- node[below, font=\small] {$\tfrac{1}{\sqrt2}$ (through)} (p1);
+    \draw[br, sblue] (p4) -- node[above, font=\small] {$\tfrac{1}{\sqrt2}$ (through)} (p3);
+    \draw[br, sred] (p2) -- (p3);
+    \draw[br, sred] (p4) -- (p1);
+    \draw[sgray, densely dashed] (-0.3,1.2) -- (5.3,1.2);
+    \node[font=\scriptsize, sgray, anchor=south west] at (-0.3,1.2) {mirror $y = 0$};
+    \node[font=\small, sred, anchor=west, fill=white, inner sep=1pt] at (3.25,1.2) {$-\jj/\sqrt2$ (coupled)};
+  \end{tikzpicture}
+  \caption{Signal flow of the ideal quadrature hybrid \eqref{eq:cb-ideal}, common phase $\ee^{-\jj\phi_0}$ omitted.
+    Ports are placed as in the device ($y>0$ above the dashed mirror plane, $y<0$ below), but with the inputs drawn on
+    the left. Blue: the through paths, which stay on one half. Red: the coupled paths, which cross the slot and lag by
+    a quarter period. Reflections and the paths between the two inputs (or the two outputs) are zero.}
+  \label{fig:cb-flow}
+\end{figure}
+
+\subsection{How a quarter-period drive adds the two waves}
+
+Now drive both inputs with one watt each, port 4 a quarter period \emph{ahead} of port 2: $a_2 = 1$, $a_4 =
+\ee^{+\jj\pi/2} = \jj$, in $\sqrt{\mathrm W}$, and $a_1 = a_3 = 0$ (matched loads on the outputs). From the first and
+third rows of \cref{eq:cb-ideal}, dropping the common phase,
+\[
+  b_1 = S_{12}a_2 + S_{14}a_4 = \frac{1}{\sqrt2}\bigl(1 + (-\jj)(\jj)\bigr) = \frac{2}{\sqrt2}, \qquad
+  b_3 = S_{32}a_2 + S_{34}a_4 = \frac{1}{\sqrt2}\bigl(-\jj + \jj\bigr) = 0 .
+\]
+So $\abs{b_1}^2 = \SI{2}{W}$: port 1 receives the power of both amplifiers, and port 3 nothing. In words: the wave from
+port 4 is a quarter period ahead and loses a quarter period crossing the slot, so it reaches port 1 in step with the
+wave from port 2; it reaches port 3 without crossing, still a quarter period ahead of the wave from port 2, which has
+lost a quarter period crossing; the two are half a period apart and cancel.
+
+For a general phase offset, $a_4 = \ee^{\jj\varphi}$, the same algebra gives
+\begin{equation}
+  P_1 = \abs{b_1}^2 = \tfrac12\abs{1 - \jj\ee^{\jj\varphi}}^2 = 1 + \sin\varphi, \qquad
+  P_3 = \abs{b_3}^2 = 1 - \sin\varphi \qquad(\text{watts}),
+  \label{eq:cb-P13}
+\end{equation}
+using $\abs{1 - \jj\ee^{\jj\varphi}}^2 = 2 - 2\Real(\jj\ee^{\jj\varphi}) = 2 + 2\sin\varphi$. At $\varphi = \ang{90}$
+all \SI{2}{W} go to port 1; at $\varphi = \ang{45}$, \SI{1.71}{W} to port 1 and \SI{0.29}{W} to port 3; at $\varphi = 0$
+the two outputs share the power equally; and at $\varphi = -\ang{90}$ all of it goes to port 3. Reversing the offset
+exchanges the roles of the two outputs.
+
+\begin{example}[One amplifier fails]\label{ex:cb-fail}
+  Two \SI{10}{W} amplifiers feed ports 2 and 4 with $\varphi = \ang{90}$, and the antenna on port 1 receives
+  \SI{20}{W}. Now the amplifier on port 4 fails and delivers nothing, $a_4 = 0$. Then $b_1 = S_{12}a_2$ and $b_3 =
+  S_{32}a_2$, each with $\abs{S}^2 = \tfrac12$: the antenna receives \SI{5}{W} and the load on port 3 absorbs the other
+  \SI{5}{W}. The output drops by a factor four (\SI{6}{dB}), not two, because half of the surviving power goes to the
+  load. That is the price of the isolation. In return, the surviving amplifier still sees a matched load: nothing is
+  reflected into it, $b_2 = S_{22}a_2 = 0$, and it keeps working normally. In the same way, when the two amplifiers differ
+  slightly in amplitude or phase, the part of their outputs that does not combine goes to the load on port 3, not back
+  into the amplifiers.
+\end{example}
+
+\subsection{What the simulation must deliver}
+
+A real junction is ideal at best at one frequency. The designer needs to know where its split is exactly equal, how
+much power is lost or misdirected there, and whether the quarter-period phase holds. The tutorial reports four numbers
+for this device, which we will use as targets: the magnitudes $\abs{S_{12}}$ and $\abs{S_{14}}$ cross at
+$f_\times\approx\SI{19.94}{GHz}$, at a level of \SI{-3.09}{dB}; the reflection $\abs{S_{11}}$ has its minimum near
+\SI{20.04}{GHz}; and in the field map of the combined drive, the arm of port 3 carries less than \SI{0.6}{\%} of the peak
+field. These values come from a model with aluminium walls; we start with perfect walls and add the aluminium in
+\cref{sec:cb-al}.
+
+\begin{insummary}
+A quadrature hybrid splits each input equally between two outputs, with the crossing path a quarter period behind the
+through path; losslessness and reciprocity force this \ang{90}. Driving the inputs a quarter period apart sends all
+the power to one output, $P_1 = 1 + \sin\varphi$, and none to the isolated port, which absorbs whatever does not add.
+The design quantities are the crossing frequency of $\abs{S_{12}}$ and $\abs{S_{14}}$, the level there, the
+reflection minimum and the quadrature phase.
+\end{insummary}
+
+%======================================================================================================================
+\section{The geometry and the waveguide modes}
+\label{sec:cb-geometry}
+
+\subsection{The outline}
+
+The air inside the combiner is a right prism: a plane outline, seen from above in \cref{fig:cb-outline}, extruded
+vertically. The tutorial gives the outline as a polygon in mils. Because the device is symmetric about the line $y = 0$,
+only the lower half is listed, 24 vertices (\cref{tab:cb-vertices}); the upper half is its mirror image $y\mapsto-y$.
+
+\begin{table}[t]
+  \centering\small
+  \caption{The half outline of the combiner ($y\le0$), in mils, in drawing order; the path closes on vertex 1. The full
+    outline is vertices 2--23 followed by their mirror images $(x,-y)$ in reverse order, 44 vertices. Vertices 1 and
+    24 lie on the mirror line; the segment between them becomes interior after mirroring and is the coupling slot.
+    The height is \SI{170}{mil}; the model uses $0\le z\le\SI{85}{mil}$. Source: the tutorial, as tabulated in
+    \code{sifem.combiner.HALF\_OUTLINE\_MIL}.}
+  \label{tab:cb-vertices}
+  \begin{tabular}{rrr@{\hspace{2.2em}}rrr@{\hspace{2.2em}}rrr}
+    \toprule
+    \# & $x$ & $y$ & \# & $x$ & $y$ & \# & $x$ & $y$\\
+    \midrule
+    1 & 0 & 0 & 9 & $-27$ & $-792$ & 17 & 682 & $-523$\\
+    2 & 0 & $-53$ & 10 & $-27$ & $-467$ & 18 & 915 & $-683$\\
+    3 & $-147$ & $-53$ & 11 & 83 & $-467$ & 19 & 1562 & $-683$\\
+    4 & $-474$ & $-367$ & 12 & 146 & $-433$ & 20 & 1562 & $-263$\\
+    5 & $-474$ & $-710$ & 13 & 255 & $-433$ & 21 & 1073 & $-263$\\
+    6 & $-944$ & $-710$ & 14 & 337 & $-411$ & 22 & 858 & $-53$\\
+    7 & $-944$ & $-1130$ & 15 & 427 & $-411$ & 23 & 612 & $-53$\\
+    8 & $-369$ & $-1130$ & 16 & 506 & $-523$ & 24 & 612 & 0\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Three features of the outline matter for what follows. First, the mirroring. Vertices 1 and 24, $(0,0)$ and
+$(612,0)$, lie on the mirror line. When the lower half and its mirror image are merged into one polygon, the segment
+between them is no longer a wall but an opening: this is the \emph{coupling slot}, \SI{612}{mil} = \SI{15.5}{mm} long,
+through which the two halves exchange power. On either side of it, the short segments $x = 0$ and $x = 612$, $\abs y\le
+53$, are the ends of two metal \emph{septa}, each \SI{106}{mil} = \SI{2.7}{mm} thick, that separate the halves
+elsewhere. In the slot region the two guides form a single guide about twice as wide as WR42 (its width varies between
+\SI{822}{} and \SI{934}{mil} along the slot). Second, the ports. Each of the four ports is a straight segment of length
+\SI{420}{mil}, the WR42 width $a = \SI{10.668}{mm}$, at $x = -944$ or $x = 1562$. In front of each port both walls are
+straight and parallel over at least \SI{470}{mil} = \SI{11.9}{mm}. Third, the corners. Most corners of the outline
+are bends of a few tens of degrees, but eight of them, the ends of the two septa and the inner corners of the two
+left-hand bends, have an interior angle of \ang{270}: the metal points into the air. They will dominate the convergence
+of the solvers (\cref{sec:cb-conv}).
+
+The full height of WR42 is $b = \SI{170}{mil} = \SI{4.318}{mm}$. The device is also symmetric about its mid-height
+plane, and the model keeps only the lower half, $0\le z\le\SI{85}{mil}$, for reasons explained in \cref{sec:cb-model}.
+The walls are not modelled as solids: they are the boundary of the air volume, where a boundary condition is imposed.
+
+\subsection{Which modes travel}
+
+Far from the junction, in the straight arms, the field is a sum of the modes of the WR42 guide (\cref{ch:ports}).
+The TE$_{mn}$ modes have cut-off frequencies
+\[
+  f_{c,mn} = \frac{c_0}{2}\sqrt{\Bigl(\frac ma\Bigr)^2 + \Bigl(\frac nb\Bigr)^2} ,
+\]
+which for WR42 are
+\[
+  f_{c,10} = \SI{14.05}{GHz}, \quad f_{c,20} = \SI{28.10}{GHz}, \quad f_{c,01} = \SI{34.71}{GHz}, \quad
+  f_{c,11} = \SI{37.45}{GHz} .
+\]
+Between \SI{14}{} and \SI{28}{GHz} only TE$_{10}$ travels. At \SI{20}{GHz}, with $k_0 = \SI{419.2}{rad/m}$, its
+phase constant and guide wavelength are (\cref{ex:pm-wr42})
+\[
+  \beta = \sqrt{k_0^2 - (\pi/a)^2} = \SI{298.3}{rad/m}, \qquad \lambda_g = \frac{2\pi}{\beta} = \SI{21.06}{mm} .
+\] The whole device, \SI{63.7}{mm} long, is three guide
+wavelengths: far too large for a lumped model, and with internal steps and bends of the order of a quarter wavelength.
+
+Every other mode is evanescent. The one that decays slowest is TE$_{20}$, whose attenuation constant at \SI{20}{GHz}
+is $\sqrt{(2\pi/a)^2 - k_0^2} = \SI{413.7}{Np/m}$: its amplitude falls by a factor $\ee$ every \SI{2.42}{mm}. Over the
+\SI{11.9}{mm} of straight arm in front of each port it falls to $\ee^{-413.7\times0.0119} = 0.72\,\%$ of its value
+at the end of the junction (\cref{ex:pm-evanescent} did the same calculation). This is what allows each port to carry
+a single mode, TE$_{10}$. The margin is modest; we will measure what the neglected modes cost in \cref{sec:cb-2d}
+(answer: \SI{3}{kHz} on the crossing frequency).
+
+The modes with a vertical variation ($n\ge1$) have cut-offs above \SI{34.7}{GHz} and play no role at all. In fact,
+\cref{sec:cb-2d} shows a stronger statement: for this device the field never depends on $z$, at any frequency.
+
+\begin{insummary}
+The outline has 44 vertices in mils, symmetric about $y = 0$; the mirror joins the halves through a
+\SI{15.5}{mm} coupling slot between two septa. Ports are full WR42 faces with \SI{11.9}{mm} of straight arm in front.
+Only TE$_{10}$ travels ($\lambda_g = \SI{21.06}{mm}$ at \SI{20}{GHz}); TE$_{20}$ falls to \SI{0.7}{\%} before the
+ports, so one port mode suffices. Eight \ang{270} corners will limit the convergence.
+\end{insummary}
+
+%======================================================================================================================
+\section{The model: half height, ports and their numbering}
+\label{sec:cb-model}
+
+\subsection{The half model and its lid}
+
+The combiner is symmetric about its mid-height plane $z = b/2$, and so is its excitation: the TE$_{10}$ field at each
+port is vertical and does not change when the guide is reflected top to bottom. The rule of \cref{sec:pm-sym} applies:
+a field that crosses a symmetry plane normally has no tangential component on it, so the plane can be replaced by a
+perfect electric conductor, $\nv\times\Ev = 0$, and the upper half discarded. \Cref{fig:cb-half} shows the half model
+in a vertical cut through the slot region.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=0.0062cm, y=0.0062cm]
+    % vertical cut x = 300 mil: walls at y = -411 and 411 mil, height 0..170 mil (drawn x3 vertically)
+    \def\H{3}
+    \fill[sgray!12] (-411,85*\H) rectangle (411,170*\H);
+    \draw[sgray, densely dashed] (-411,170*\H) -- (411,170*\H);
+    \node[font=\scriptsize, sgray, align=center] at (0,142*\H) {upper half: not modelled};
+    \fill[dielectric] (-411,0) rectangle (411,85*\H);
+    % aluminium floor and side walls
+    \fill[conductor] (-450,-39) rectangle (450,0);
+    \fill[conductor] (-450,0) rectangle (-411,170*\H);
+    \fill[conductor] (411,0) rectangle (450,170*\H);
+    % lid
+    \draw[sred, line width=1.8pt] (-411,85*\H) -- (411,85*\H);
+    \node[font=\scriptsize, sred, anchor=south west] at (-405,85*\H) {lid $z = b/2$: PEC, $\nv\times\Ev = 0$};
+    % field arrows of the even (TE10-like) wave across the wide guide
+    \foreach \y in {-340,-255,...,340} {
+      \pgfmathsetmacro{\s}{cos(\y/411*90)}
+      \draw[sblue, -{Stealth[length=1.3mm]}] (\y,2) -- (\y,{2+80*\H*\s});
+    }
+    \node[font=\scriptsize, sblue] at (200,40*\H) {$E_z$};
+    \node[font=\scriptsize, anchor=north] at (0,-45) {floor and side walls: aluminium ($Z_s$) or PEC};
+    \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (500,0) -- node[right, font=\scriptsize] {\SI{85}{mil}} (500,85*\H);
+    \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (500,85*\H) -- node[right, font=\scriptsize] {\SI{85}{mil}} (500,170*\H);
+    \draw[-{Stealth[length=1.3mm]}] (-620,0) -- (-520,0) node[right, font=\scriptsize] {$y$};
+    \draw[-{Stealth[length=1.3mm]}] (-620,0) -- (-620,100) node[above, font=\scriptsize] {$z$};
+  \end{tikzpicture}
+  \caption{The half model, seen in a vertical cut through the coupling slot ($x = \SI{300}{mil}$, where the two guides
+    form one guide \SI{822}{mil} wide; vertical scale three times the horizontal). The electric field (blue) is vertical
+    and even about mid-height, so it crosses the mid-plane normally and that plane can be replaced by a perfect
+    electric wall, the lid (red). In the HFSS model the floor and side walls are aluminium and the lid is perfect E;
+    the real top wall is aluminium too, but it is the mirror image of the floor and is accounted for by it.}
+  \label{fig:cb-half}
+\end{figure}
+
+Why perfect E and not perfect H? Because the field is \emph{normal} to the plane; a perfect magnetic wall belongs on a
+plane that \emph{contains} the electric field, such as the vertical mid-plane of a single TE$_{10}$ guide. The choice is
+easy to get wrong in a hurry: the first version of this project's plan prescribed a magnetic wall at mid-height, and
+the port-mode check of \cref{ch:ports} caught the error before any 3D run, because it found no propagating mode at
+\SI{20}{GHz} in a half guide with a PMC lid. The consequence of the wrong lid would not have been subtle: the half guide would become a
+guide of height $b/2$ closed by PEC below and PMC above, whose lowest mode with a vertical field has cut-off
+$c_0/(2b) = \SI{34.7}{GHz}$, so nothing would propagate at \SI{20}{GHz} (\cref{sec:pm-sym}).
+
+The half model has half the volume and about half the unknowns; with a sparse direct solver, whose cost grows faster
+than linearly, the saving is larger than two. The price is that only fields with the same symmetry can be represented,
+which here excludes nothing, since the inputs are symmetric. The port \emph{impedance} of a half-height model is half
+that of the full guide (half the voltage, half the power, \cref{sec:pm-sym}), which is why HFSS asks for a port
+impedance multiplier of 2; the S-parameters, ratios of power waves, do not need it.
+
+\subsection{Waveports and integration lines}
+
+Each port face is a waveport (\cref{ch:fem3d}): the face of an imagined semi-infinite WR42 guide, on which the field
+is a known incident TE$_{10}$ wave plus an unknown outgoing one. The mode is computed by the 2D mode solver of
+\cref{ch:ports} on the face, \SI{420}{} by \SI{85}{mil}, and normalised to carry one watt. Its sign is fixed by an
+integration line: the voltage along the line is made real and positive (\cref{sec:pm-norm}).
+
+For this device the sign matters, because a design quantity is a phase. We draw the line at the middle of each port
+face, from the floor $z = 0$ to the lid $z = \SI{85}{mil}$, in the same global direction $+z$ at all four ports
+(\cref{fig:cb-outline}), so every port mode has $E_z>0$ at its line. The tutorial draws lines on ports 2 and 4 only,
+the inputs whose relative phase matters; our lines on ports 1 and 3 fix their signs the same way and change nothing in
+what follows. The rule to remember is this: flipping the line of port $j$ multiplies the mode of port $j$ by $-1$, and
+therefore changes the sign of row $j$ and column $j$ of $\Mat S$. The quadrature phase $\arg S_{12} - \arg S_{14}$
+involves port 1 twice (its sign cancels in the ratio $S_{12}/S_{14}$) and compares ports 2 and 4, which are mirror
+images with lines pointing the same way. It is therefore a property of the device, not of the bookkeeping. The
+reference planes are the port faces, and those of ports 2 and 4 are mirror images too, so a shift of reference plane
+cancels in the difference as well.
+
+\subsection{Which port is which: a lesson in reading screenshots}
+
+The tutorial's text says which ports are inputs and outputs but not where they are; its screenshots show the
+highlighted port faces next to the drawing axes. Our study note on the tutorial, written before the code, drew the
+outline with ports 1 and 3 at the right end ($x = 1562$) and 2 and 4 at the left. The first version of the combiner
+module followed the note. Its results looked like a hybrid: transmissions near $1/\sqrt2$, a crossing near
+\SI{19.9}{GHz}, a quarter-period phase. But $\abs{S_{11}}$ had no minimum anywhere in the tutorial's band, while the
+tutorial plots a clear minimum at \SI{20.04}{GHz}.
+
+That discrepancy was the clue. \Cref{fig:cb-wide} shows the two reflections of the device over a wide band: the
+reflection at the left end has a deep minimum, \SI{-33}{dB}, at \SI{20.01}{GHz}, while the reflection at the right end
+stays near \SI{-20}{dB} throughout the tutorial's band and has its minimum only at \SI{21.75}{GHz}. The HFSS minimum at
+\SI{20.04}{GHz} therefore belongs to the left end, so port 1 must be at the left end. A second look at the
+screenshots, locating the highlighted faces against the drawn $x$ and $y$ axes and the vertex table, confirmed it: the
+note had the two ends swapped. The physics had caught a reading error that the code could not have seen, since the
+code was consistent with its own (wrong) labels.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.78\linewidth, height=0.42\linewidth, xlabel={frequency [\si{GHz}]},
+        ylabel={reflection [\si{dB}]}, xmin=15, xmax=26, ymin=-40, ymax=0, legend pos=south west,
+        legend cell align=left]
+      \fill[sgray!12] (axis cs:19.5,-40) rectangle (axis cs:20.4,0);
+      \addplot[sgreen!70!black, thick, mark=*, mark size=1pt] table[x=f, y=S11] {../figures/data/ch08_wide.dat};
+      \addlegendentry{$\abs{S_{11}}$, left end ($x = -944$)}
+      \addplot[sred, thick, mark=square*, mark size=1pt] table[x=f, y=S22] {../figures/data/ch08_wide.dat};
+      \addlegendentry{$\abs{S_{22}}$, right end ($x = 1562$)}
+      \draw[black, densely dashed] (axis cs:20.04,-40) -- (axis cs:20.04,0);
+      \node[font=\scriptsize, anchor=west, align=left] at (axis cs:20.1,-4) {HFSS $\abs{S_{11}}$ minimum\\ \SI{20.04}{GHz}};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{How the port numbering was settled: the reflections at the two ends of the combiner (PEC walls), from the
+    2D reference of \cref{sec:cb-2d} (P3 elements, $h = \SI{0.5}{mm}$, 45 frequencies; between them the lines only
+    join the points). Grey: the tutorial's band. Only the left end has a reflection minimum near the HFSS value, so port
+    1 is at the left end, as the tutorial's screenshots show. Data: check 17, \code{book/scripts/ch08\_extract.py}.}
+  \label{fig:cb-wide}
+\end{figure}
+
+With the tutorial's numbering, the HFSS numbers can be compared with ours one for one. (The crossing frequency and the
+quadrature phase happen to be the same with either numbering, by mirror symmetry and reciprocity, which is why the
+error survived the first comparisons; only the reflections distinguish the two ends.)
+
+\begin{insummary}
+The mid-height plane is crossed normally by $\Ev$, so it is a perfect electric wall (a PMC lid would leave no
+propagating mode). Four single-mode TE$_{10}$ waveports carry integration lines along $+z$; flipping a line flips a row
+and a column of $\Mat S$, but not $\arg S_{12} - \arg S_{14}$. Port 1 is at the left end: the reflection minimum at
+\SI{20.04}{GHz} exists only there, which exposed a swapped numbering in our first reading.
+\end{insummary}
+
+%======================================================================================================================
+\section{Three-dimensional results with perfect walls}
+\label{sec:cb-pec}
+
+\subsection{What was solved}
+
+The model of the previous section was meshed with tetrahedra by Gmsh and solved with the lowest-order Nédélec
+elements and TE$_{10}$ waveports of \cref{ch:fem3d}, at each frequency, with one sparse LU factorisation and four
+right-hand sides (one per excited port). All walls and the lid are PEC in this section. Two families of meshes were used:
+\emph{uniform} meshes, with a target edge length $h$ everywhere, and \emph{corner-graded} meshes, with edges of length
+$h/4$ within a distance $h$ of the eight \ang{270} corners, growing back to $h$ at a distance $4h$. The reason for the
+grading is the subject of \cref{sec:cb-conv}; here we look at the results on the finest graded mesh, $h =
+\SI{0.4}{mm}$, with \num{456573} edges (\num{352585} unknowns after the PEC edges are removed). Each frequency then
+takes \SI{66}{s} to factorise, and the LU factors hold $2.0\times10^8$ entries, \SI{4.0}{GB}: this is the largest
+problem the 15-GB desktop accepts under its memory cap. The domain is thin (\SI{2.16}{mm} high against
+\SI{64}{mm}$\times$\SI{57}{mm}), so the factors fill like those of a two-dimensional problem, which is what makes it
+possible at all.
+
+The first test is the one that holds on every mesh (\cref{sec:f3-sym}). With lossless walls and real permittivity,
+the discrete system is complex symmetric and conserves energy exactly, so the computed $4\times4$ matrix must be
+reciprocal and unitary to round-off. Check~11 sweeps the tutorial's 91 frequencies, \SIrange{19.5}{20.4}{GHz} in steps
+of \SI{10}{MHz}, on two meshes and finds $\max\abs{\Mat S^{\mathsf H}\Mat S - \Mat I} = 1.3\times10^{-14}$ and
+$\max\abs{\Mat S - \Mat S^\T} = 8.6\times10^{-15}$. This tests the four-port bookkeeping (port selection on a
+non-rectangular body, four port terms, normalisation), not the accuracy; and, as \cref{ch:fem3d} warned, it cannot see
+a wrong sign of time, which would return $\overline{\Mat S}$, equally unitary. The quadrature sign below is the test
+that can.
+
+\subsection{The scattering matrix at \texorpdfstring{\SI{20}{GHz}}{20 GHz}}
+
+On the finest graded mesh, the magnitudes at \SI{20}{GHz} in the first column (wave entering port 1) are
+\[
+  \abs{S_{11}} = 0.0230, \qquad \abs{S_{21}} = 0.6986, \qquad \abs{S_{31}} = 0.0979, \qquad \abs{S_{41}} = 0.7084 .
+\]
+This is the structure of \cref{eq:cb-ideal}: two transmissions close to $1/\sqrt2 = 0.7071$, a small reflection
+(\SI{-32.8}{dB}) and a small leakage to the other output. The energy balance of the column is
+$0.0230^2 + 0.6986^2 + 0.0979^2 + 0.7084^2 = 1.0000$, with the difference from 1 at $10^{-14}$ (check~12.9). The
+matrix has the mirror symmetry of the device to $2.2\times10^{-4}$ (for example $\abs{S_{32} - S_{14}}$; the
+unstructured mesh is not exactly symmetric). It is not as ideal as \cref{eq:cb-ideal}: about \SI{1}{\%} of the power
+is misdirected. For a wave entering an input, most of that \SI{1}{\%} is reflected at the input itself; on the
+\SI{0.566}{mm} mesh, $\abs{S_{22}} = 0.098$ (\SI{-20}{dB}) and $\abs{S_{42}} = 0.025$ at \SI{20}{GHz}. The output end is
+much better matched than the input end, as \cref{fig:cb-wide} already showed.
+
+\subsection{The crossing}
+
+\Cref{fig:cb-sparams} shows the transmissions into port 1 across the band. They are not flat: $\abs{S_{12}}$ decreases
+with frequency and $\abs{S_{14}}$ increases, by about $\mp\SI{0.055}{dB}$ per \SI{100}{MHz}. They are equal at one
+frequency only, the crossing $f_\times$, where the device splits power exactly in half. On the finest graded 3D mesh
+\[
+  f_\times = \SI{19.8981}{GHz}, \qquad \abs{S_{12}} = \abs{S_{14}} = \SI{-3.0536}{dB} .
+\]
+The level is \SI{0.043}{dB} below the ideal \SI{-3.0103}{dB}: with perfect walls nothing is lost, so this is the
+\SI{1}{\%} of misdirected power just discussed ($10\log_{10}0.99 = \SI{-0.044}{dB}$). The figure also shows the 2D
+reference of \cref{sec:cb-2d}, which is accurate to $10^{-4}$ in $\Mat S$ at the plotted resolution; the 3D curves are
+shifted slightly to the right of it. That shift is the discretisation error, the central topic of the next section.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=16mm}, width=0.47\linewidth,
+        height=0.42\linewidth, grid=major, xlabel={frequency [\si{GHz}]}, xmin=19.5, xmax=20.4,
+        xtick={19.5,19.8,20.1,20.4}, legend style={font=\scriptsize}, legend cell align=left,
+        x tick label style={/pgf/number format/fixed, /pgf/number format/precision=1}]
+      \nextgroupplot[ylabel={transmission [\si{dB}]}, ymin=-3.3, ymax=-2.85,
+          legend style={at={(0.5,-0.25)}, anchor=north},
+          title={\footnotesize (a) $\abs{S_{12}}$ and $\abs{S_{14}}$},
+          y tick label style={/pgf/number format/fixed, /pgf/number format/precision=2}]
+        \addplot[sblue, thick] table[x=f, y=S12p] {../figures/data/ch08_s2d.dat};
+        \addlegendentry{$\abs{S_{12}}$ 2D reference}
+        \addplot[sred, thick] table[x=f, y=S14p] {../figures/data/ch08_s2d.dat};
+        \addlegendentry{$\abs{S_{14}}$ 2D reference}
+        \addplot[sblue, densely dashed] table[x=f, y=S12] {../figures/data/ch08_s3d.dat};
+        \addlegendentry{3D, $h = \SI{0.566}{mm}$}
+        \addplot[sred, densely dashed, forget plot] table[x=f, y=S14] {../figures/data/ch08_s3d.dat};
+        \addplot[black, only marks, mark=*, mark size=1.6pt] coordinates {(19.8857413,-3.05252)};
+        \addlegendentry{2D crossing}
+        \addplot[black, only marks, mark=o, mark size=2pt] coordinates {(19.89814,-3.0536)};
+        \addlegendentry{3D crossing, $h = \SI{0.4}{mm}$}
+      \nextgroupplot[ylabel={[\si{dB}]}, ymin=-36, ymax=-18, legend style={at={(0.5,-0.25)}, anchor=north},
+          title={\footnotesize (b) reflection $\abs{S_{11}}$ and isolation $\abs{S_{13}}$}]
+        \addplot[sgreen!70!black, thick] table[x=f, y=S11p] {../figures/data/ch08_s2d.dat};
+        \addlegendentry{$\abs{S_{11}}$ 2D reference}
+        \addplot[sgreen!70!black, densely dashed] table[x=f, y=S11] {../figures/data/ch08_s3d.dat};
+        \addlegendentry{$\abs{S_{11}}$ 3D, $h = \SI{0.566}{mm}$}
+        \addplot[sorange, thick] table[x=f, y=S13p] {../figures/data/ch08_s2d.dat};
+        \addlegendentry{$\abs{S_{13}}$ 2D reference}
+        \addplot[sorange, densely dashed] table[x=f, y=S13] {../figures/data/ch08_s3d.dat};
+        \addlegendentry{$\abs{S_{13}}$ 3D}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The combiner with PEC walls over the tutorial's band. (a) Transmissions into port 1 from the two inputs;
+    the device splits power equally only at the crossing. (b) Reflection at port 1, with its minimum near
+    \SI{20.01}{GHz}, and leakage to the isolated port. Solid: the 2D reference of \cref{sec:cb-2d} (P3, $h =
+    \SI{0.5}{mm}$, 10-mode ports; within $10^{-4}$ of the converged values). Dashed: the 3D Nédélec solution on the
+    corner-graded mesh $h = \SI{0.566}{mm}$ (\num{206030} edges, 91 direct solves). Markers: the converged 2D crossing
+    and the crossing on the finest 3D mesh. Data: \code{book/scripts/ch08\_ref2d.py}, \code{ch08\_extract.py}.}
+  \label{fig:cb-sparams}
+\end{figure}
+
+\subsection{The sign of the quadrature phase}
+
+The quadrature phase on the finest mesh is $\Delta\phi = \arg S_{12} - \arg S_{14} = +\ang{89.82}$ at the crossing.
+Its magnitude, close to \ang{90}, was expected from unitarity. Its \emph{sign} is a prediction that we derive now,
+because a solver with the wrong time convention would return $-\ang{89.82}$ and pass every other test of this section.
+The argument is the one \textcite{Riblet1952} used to design the short-slot coupler.
+
+Split any excitation of the inputs into a part that is even and a part that is odd under the mirror $y\mapsto-y$.
+Driving port 2 alone with a unit wave is the same as driving ports 2 and 4 with $(\tfrac12,\tfrac12)$ (even) plus
+$(\tfrac12,-\tfrac12)$ (odd):
+\[
+  (1, 0) = \tfrac12(1,1) + \tfrac12(1,-1) .
+\]
+Because the device is mirror symmetric, the even drive produces an even field everywhere and the odd drive an odd
+field; the two never mix. In the slot region the two guides form one wide guide. An even field there has its maximum
+on the centre line and vanishes on the outer walls, like the TE$_{10}$ mode of the wide guide; an odd field vanishes on
+the centre line, like its TE$_{20}$ mode. The two travel with different wavenumbers, $\beta_e$ and $\beta_o$, and
+since a mode with fewer half-waves across the guide has the smaller cut-off and the larger wavenumber, $\beta_e >
+\beta_o$. Ignoring reflections (the junction is designed to be matched), the even wave arrives at the output end with
+the transmission $T_e = \ee^{-\jj\theta_e}$ and the odd wave with $T_o = \ee^{-\jj\theta_o}$, where $\theta_e > \theta_o$
+are the accumulated phases. At the output end we recombine. Port 1 is on the same half as port 2 and receives the sum
+of the even and odd waves; port 3, on the other half, receives their difference, because the odd wave has the
+opposite sign there:
+\[
+  S_{12} = \tfrac12(T_e + T_o), \qquad S_{32} = \tfrac12(T_e - T_o) .
+\]
+Factor out the mean phase, $\bar\theta = (\theta_e + \theta_o)/2$, and write $\Delta = (\theta_e - \theta_o)/2 > 0$:
+\[
+  S_{12} = \ee^{-\jj\bar\theta}\cos\Delta, \qquad S_{32} = -\jj\,\ee^{-\jj\bar\theta}\sin\Delta ,
+\]
+using $\tfrac12(\ee^{-\jj\Delta} + \ee^{\jj\Delta}) = \cos\Delta$ and $\tfrac12(\ee^{-\jj\Delta} - \ee^{\jj\Delta}) =
+-\jj\sin\Delta$. Three conclusions follow at once. The split is equal when $\Delta = \pi/4$, that is when the even and
+odd waves have drifted a quarter period apart, $\theta_e - \theta_o = \pi/2$. The coupled wave is $-\jj\tan\Delta$
+times the through wave, so it \emph{lags} by a quarter period at every frequency, not only at the crossing, as long as
+the even and odd circuits are matched. And by the mirror symmetry, $S_{14} = S_{32}$, so
+\begin{equation}
+  \frac{S_{14}}{S_{12}} = -\jj\tan\Delta, \qquad \Delta\phi = \arg S_{12} - \arg S_{14} = +\ang{90}
+  \qquad(\ee^{+\jj\omega t}) .
+  \label{eq:cb-quadrature}
+\end{equation}
+With $\ee^{-\jj\omega t}$ (or a sign error in the port term) every phase changes sign and $\Delta\phi$ would be
+$-\ang{90}$.
+
+The computed $+\ang{89.82}$ confirms both the device physics and the convention. Two numbers from the 3D solution make
+the argument concrete. First, the length: if the slot region were a guide of width $2a$, the even and odd waves would
+drift a quarter period apart in $\pi/(2(\beta_e - \beta_o)) = \SI{16.7}{mm}$ at \SI{20}{GHz} ($\beta_e =
+\SI{392.5}{}$, $\beta_o = \SI{298.3}{rad/m}$), close to the \SI{15.5}{mm} of the actual slot, whose width and ends
+differ from this idealisation. Second, the assumption of matched even and odd circuits: from the 3D matrix at
+\SI{20}{GHz} ($h = \SI{0.566}{mm}$), $\abs{T_e} = \abs{S_{12} + S_{14}} = 0.997$ and $\abs{T_o} = \abs{S_{12} - S_{14}} =
+0.992$, so both are nearly 1, and $\arg T_e - \arg T_o = -\ang{90.8}$. For a lossless symmetric junction with
+perfectly matched half-circuits, $\abs{T_e} = \abs{T_o} = 1$ makes $S_{12}$ and $S_{14}$ exactly orthogonal; the small
+deviation of $\Delta\phi$ from \ang{90} measures the residual mismatch. \Cref{fig:cb-phase} shows $\Delta\phi$ across
+the band: within \ang{0.6} of \ang{90} everywhere, equal to \ang{90} near \SI{19.78}{} and \SI{20.36}{GHz} and at least \ang{89.75} in between.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.7\linewidth, height=0.36\linewidth, xlabel={frequency [\si{GHz}]},
+        ylabel={$\arg S_{12} - \arg S_{14}$ [deg]}, xmin=19.5, xmax=20.4, ymin=89.2, ymax=90.8,
+        legend pos=north east, legend cell align=left,
+        y tick label style={/pgf/number format/fixed, /pgf/number format/precision=1}]
+      \addplot[sblue, thick] table[x=f, y=dphip] {../figures/data/ch08_s2d.dat};
+      \addlegendentry{2D reference, PEC}
+      \addplot[sblue, densely dashed] table[x=f, y=dphi] {../figures/data/ch08_s3d.dat};
+      \addlegendentry{3D, PEC, $h = \SI{0.566}{mm}$}
+      \addplot[sred, thick, densely dotted] table[x=f, y=dphia] {../figures/data/ch08_s2d.dat};
+      \addlegendentry{2D reference, aluminium}
+      \draw[sgray] (axis cs:19.8857,89.2) -- (axis cs:19.8857,90.8);
+      \node[font=\scriptsize, sgray, anchor=south west, rotate=90] at (axis cs:19.88,89.25) {$f_\times$};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Quadrature phase of the combiner: positive and within \ang{0.6} of \ang{90} across the band, as the even--odd
+    argument \eqref{eq:cb-quadrature} predicts for $\ee^{+\jj\omega t}$; a wrong sign of time would give $-\ang{90}$.
+    The aluminium walls change it by \ang{0.006} to \ang{0.021}. Vertical line: the PEC crossing frequency. Data:
+    \code{book/scripts/ch08\_ref2d.py}, \code{ch08\_extract.py}.}
+  \label{fig:cb-phase}
+\end{figure}
+
+\subsection{Combining two inputs by superposition}
+
+To see the combiner at work, the tutorial drives ports 2 and 4 with one watt each, port 4 a quarter period ahead, and
+displays the field. This needs no new solution. The solver has already computed, at each frequency, one field
+$\vec x^{(q)}$ for a unit wave at each port $q$ with all other ports matched. By linearity, the field for incident
+amplitudes $a_q$ is $\sum_q a_q\vec x^{(q)}$, and the outgoing waves are $\vec b = \Mat S\vec a$. Changing the drive
+costs a matrix--vector product.
+
+\Cref{tab:cb-superposition} compares the powers of the four outputs on the finest mesh at \SI{20}{GHz} with the ideal
+\cref{eq:cb-P13}. The half model carries half the power of the device, so \enquote{one watt per port} in the half model
+stands for two watts per port in the real combiner; the ratios are unaffected. The total outgoing power is
+\SI{2.0000}{W} in every row, as it must be with perfect walls. At $\varphi = \ang{90}$ port 1 receives \SI{1.980}{W} of
+the \SI{2}{W}; the missing \SI{1}{\%} is reflected back into the two inputs (\SI{0.011}{} and \SI{0.009}{W}), and only
+$1.0\times10^{-4}$ reaches port 3. That port 3 receives almost nothing although the split at \SI{20}{GHz} is not exactly
+equal is a consequence of the orthogonality just discussed: $b_3 = S_{32} + \jj S_{34}$ vanishes when $S_{32}$ and
+$S_{34}$ are a quarter period apart, whatever their magnitudes, up to the small difference $\abs{S_{14}} -
+\abs{S_{12}}$.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Superposition at \SI{20}{GHz}: \SI{1}{W} into each of ports 2 and 4 of the half model, $a_4 = a_2\ee^{\jj\varphi}$.
+    Powers leaving each port (watts), from the 3D solution on the finest graded mesh (check~12.10), against the
+    ideal hybrid \eqref{eq:cb-P13}. Ports 2 and 4 receive only reflected power.}
+  \label{tab:cb-superposition}
+  \begin{tabular}{rcccccc}
+    \toprule
+    $\varphi$ & $P_1$ & $P_3$ & $P_2$ & $P_4$ & $P_1$ ideal & $P_3$ ideal\\
+    \midrule
+    $+\ang{90}$ & 1.9797 & $1.0\times10^{-4}$ & 0.0114 & 0.0089 & 2 & 0\\
+    $\ang{45}$ & 1.6929 & 0.2931 & 0.0079 & 0.0061 & 1.7071 & 0.2929\\
+    $\ang{0}$ & 0.9943 & 0.9943 & 0.0057 & 0.0057 & 1 & 1\\
+    $-\ang{90}$ & $1.0\times10^{-4}$ & 1.9797 & 0.0088 & 0.0114 & 0 & 2\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\Cref{fig:cb-field} shows the field on the lid, the symmetry plane of the real device, for $\varphi = +\ang{90}$ and
+$-\ang{90}$. The two input waves enter from the right, merge across the slot, and leave through port 1 (left panel) or
+port 3 (right panel); the other arm stays dark. The tutorial reports that in its field map the arm of port 3 carries
+less than \SI{0.6}{\%} of the peak field. We measure the largest $\abs{\Ev}$ in the straight section of arm 3 as
+\SI{0.66}{\%} of the peak, and check~12.11, which tested $<\SI{0.6}{\%}$, fails. The two numbers do not describe the same
+model: HFSS used aluminium walls and its own adapted mesh, we use PEC walls and the finest graded mesh; the field in
+the dark arm is the residue of a near cancellation, which is sensitive to both, and the tutorial does not say exactly
+where its \SI{0.6}{\%} was read. We record the failure rather than redefine the test.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth, trim=0 0 0 60, clip]{../figures/m3b_field.png}
+  \caption{Magnitude of the electric field on the lid (the mid-height plane of the real device) at \SI{20}{GHz},
+    with \SI{1}{W} into each of ports 2 and 4 of the half model, from the 3D solution on the finest graded mesh
+    ($h = \SI{0.4}{mm}$, \num{456573} edges), normalised to the peak of the left panel. Left: $a_4 = \jj a_2$, all the
+    power leaves through port 1; arm 3 carries at most \SI{0.66}{\%} of the peak. Right: $a_4 = -\jj a_2$, the power
+    leaves through port 3. Axes in mils. From check~12 (\code{figures/m3b\_field.png}).}
+  \label{fig:cb-field}
+\end{figure}
+
+\begin{insummary}
+With PEC walls the 3D matrix is unitary and reciprocal to $10^{-14}$ and has the hybrid's structure: transmissions
+near $0.70$, reflection \SI{-33}{dB} at port 1, \SI{1}{\%} misdirected power, mostly reflected at the inputs. The
+crossing on the finest mesh is \SI{19.898}{GHz} at \SI{-3.054}{dB}. The quadrature phase is $+\ang{89.8}$, the sign
+predicted by the even--odd argument for $\ee^{+\jj\omega t}$. Superposition of the four port solutions sends
+\SI{1.98}{W} of \SI{2}{W} to port 1 at no extra cost.
+\end{insummary}
+
+%======================================================================================================================
+\section{Mesh convergence and the corner singularity}
+\label{sec:cb-conv}
+
+\subsection{Uniform meshes: slow, and a misleading error bar}
+
+A single mesh gives a number, not an answer. To know how accurate the crossing frequency is, we solve on a sequence of
+meshes, $h = \SI{1.131}{}$, \SI{0.8}{}, \SI{0.566}{} and \SI{0.4}{mm} (each a factor $\sqrt2$ finer), and watch the
+values settle. The first study used uniform meshes. Their crossing frequencies decreased monotonically, from
+\SI{19.969}{GHz} to \SI{19.929}{GHz}, but slowly: successive changes of \SI{-15}{}, \SI{-7}{} and \SI{-17}{MHz}. A
+Richardson extrapolation of the three finest values, the standard way to estimate the limit $h\to0$ and the error of
+the finest mesh, gave an error bound of \SI{34}{MHz}.
+
+That bound was wrong. With the 2D reference of \cref{sec:cb-2d} we now know the answer, converged to better than
+\SI{1}{kHz}: \SI{19.8857413}{GHz}, and the errors of the four uniform meshes were
+\[
+  +82.8,\quad +67.6,\quad +60.4,\quad +43.5\ \si{MHz} ,
+\]
+so the finest uniform mesh was \SI{43.5}{MHz} too high, outside the \SI{34}{MHz} bound. The observed orders between
+successive meshes, $\log(e_i/e_{i+1})/\log\sqrt2$, are $0.59$, $0.33$ and $0.95$: far from the second order that
+lowest-order elements achieve on smooth problems (\cref{sec:f3-conv}), and not even steady. Richardson extrapolation
+assumes that the error behaves like $Ch^p$ with a fixed $p$ over the meshes used; when it does not, the extrapolated
+bound means nothing. The reason for this behaviour is in the corners.
+
+\subsection{The field at a re-entrant corner}
+
+Look closely at one of the \ang{270} corners, for example the end of a septum, and use polar coordinates $(r,\theta)$
+centred on it, with the metal walls along $\theta = 0$ and $\theta = \alpha$, $\alpha = 3\pi/2$ (\cref{fig:cb-corner}).
+\Cref{sec:cb-2d} will show that the field of this device is $\Ev = E_z(x,y)\,\zh$, vertical, with $E_z$ obeying the
+2D Helmholtz equation $\nabla^2E_z + k_0^2E_z = 0$ and vanishing on the walls. Very close to the corner, $r\ll
+\lambda$, the term $k_0^2E_z$ is negligible against the second derivatives, which scale like $E_z/r^2$, and $E_z$ is
+locally a solution of Laplace's equation that vanishes on both walls. Separate variables, $E_z = R(r)\Theta(\theta)$.
+Laplace's equation in polar coordinates,
+\[
+  \frac1r\frac{\partial}{\partial r}\Bigl(r\frac{\partial E_z}{\partial r}\Bigr) + \frac{1}{r^2}\frac{\partial^2E_z}
+  {\partial\theta^2} = 0 ,
+\]
+is solved by $R = r^\lambda$ and $\Theta = \sin(\lambda\theta)$ for any $\lambda$, since then the first term is
+$\lambda^2r^{\lambda-2}\Theta$ and the second $-\lambda^2r^{\lambda-2}\Theta$. The wall $\theta = 0$ is satisfied by the
+sine; the wall $\theta = \alpha$ requires $\sin(\lambda\alpha) = 0$, so $\lambda = n\pi/\alpha$, $n = 1, 2, \dots$ The
+term with the smallest exponent dominates near the corner:
+\begin{equation}
+  E_z\approx c\,r^{\lambda}\sin(\lambda\theta), \qquad \lambda = \frac{\pi}{\alpha} .
+  \label{eq:cb-corner}
+\end{equation}
+For a straight wall, $\alpha = \pi$, $\lambda = 1$ and $E_z$ is linear in the distance, smooth. For the right-angled
+\emph{convex} corners of the ports, $\alpha = \pi/2$, $\lambda = 2$, a polynomial, smooth again. For the \ang{270}
+corners, $\lambda = \tfrac23$: $E_z\sim r^{2/3}$, which is continuous and zero at the corner, but its gradient behaves
+like $r^{-1/3}$ and is infinite there. The gradient of $E_z$ is the magnetic field (Faraday's law gives $\Hv =
+(\jj/\omega\mu_0)\nabla E_z\times\zh$), so the magnetic field, and with it the surface current on the metal, is
+infinite at the tip of every septum. This is the edge condition of \textcite{Meixner1972}; for this H-plane geometry
+the electric field, parallel to the edge, stays bounded, and only $\Hv$ is singular. The singularity is mild in one
+sense: $\abs{\Hv}^2\sim r^{-2/3}$ is integrable ($\int_0 r^{-2/3}\,r\,\dd r$ is finite), so the stored energy and the
+power flow are finite.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.05]
+    % metal: the quadrant x > 0, y < 0 (theta from 270 to 360 deg); air: theta in [0, 270]
+    \fill[conductor!60] (0,0) -- (2.6,0) -- (2.6,-2.6) -- (0,-2.6) -- cycle;
+    \fill[dielectric] (0,0) -- (2.6,0) -- (2.6,2.6) -- (-2.6,2.6) -- (-2.6,-2.6) -- (0,-2.6) -- cycle;
+    \draw[thick] (2.6,0) -- (0,0) -- (0,-2.6);
+    % level curves of r^(2/3) sin(2 theta/3)
+    \foreach \c in {0.35,0.7,1.05,1.4} {
+      \draw[sblue, thin, smooth, domain=4:266, samples=90, variable=\t]
+        plot ({\t}:{min(3.6,(\c/sin(2*\t/3))^1.5)});
+    }
+    \fill[white] (2.6,0.02) rectangle (3.8,2.7);
+    \fill[white] (-3.8,2.6) rectangle (3.8,3.8);
+    \fill[white] (-3.8,-2.6) rectangle (-2.6,2.6);
+    \fill[white] (-2.6,-2.6) rectangle (0,-3.8);
+    \draw[thick] (2.6,0) -- (0,0) -- (0,-2.6);
+    \node[font=\scriptsize, align=center] at (1.35,-1.35) {metal\\(septum)};
+    % angle
+    \draw[sred, -{Stealth[length=1.6mm]}] (0.45,0) arc (0:270:0.45);
+    \node[font=\scriptsize, sred] at (135:0.75) {$\alpha = \tfrac{3\pi}{2}$};
+    \draw[-{Stealth[length=1.4mm]}] (0,0) -- (25:2.3) node[midway, above, font=\scriptsize] {$r$};
+    \node[font=\scriptsize, sblue, align=left, anchor=north west] at (-2.55,2.55) {contours of\\ $E_z\propto r^{2/3}\sin(2\theta/3)$};
+    \node[font=\scriptsize, align=left, anchor=west] at (2.75,-1.0) {$E_z = 0$ on the metal;\\[1pt]
+      $\abs{\Hv}\propto\abs{\nabla E_z}\sim r^{-1/3}$:\\ infinite at the tip};
+  \end{tikzpicture}
+  \caption{The field near a \ang{270} corner of the combiner (top view; the metal edge is vertical, along $z$). The
+    vertical electric field vanishes on the walls and grows like $r^{2/3}$ away from the corner: its contours crowd
+    around the tip, where the gradient, that is the magnetic field and the wall current, behaves like $r^{-1/3}$.
+    Curves computed from \cref{eq:cb-corner}.}
+  \label{fig:cb-corner}
+\end{figure}
+
+\subsection{What a singularity does to the convergence rate}
+
+A piecewise polynomial approximates a function like $r^{2/3}$ badly near $r = 0$, however high its degree, because
+the function has no second derivative there. On a mesh of size $h$, the element that touches the corner carries an
+error in the gradient of order $h^{2/3-1}$ over an area $h^2$, so its contribution to the squared energy error is of
+order $(h^{-1/3})^2h^2 = h^{4/3}$, and the energy error itself is of order $h^{2/3}$, that is $h^\lambda$. Away from
+the corner, lowest-order elements would give an energy error of order $h$; the corner wins. A precise statement, with
+the function spaces that make it rigorous, is in \textcite{Grisvard1985} and \textcite{BabuskaKelloggPitkaranta1979}.
+
+The quantity we compute, $\Mat S$, is not the field but a quadratic, stationary functional of it, like the capacitance
+of \cref{ch:fem-static}: its error is of the order of the \emph{square} of the energy error. So on quasi-uniform meshes
+we expect
+\begin{equation}
+  \abs{\Mat S_h - \Mat S} = \Order(h^{2\lambda}) = \Order(h^{4/3}) ,
+  \label{eq:cb-rate}
+\end{equation}
+whatever the polynomial degree, instead of $\Order(h^2)$ for lowest-order elements on a smooth problem. The crossing
+frequency, obtained by solving $\abs{S_{12}(f)} = \abs{S_{14}(f)}$, inherits the same rate.
+
+The 2D solver of \cref{sec:cb-2d} lets us test this prediction cleanly, on meshes much finer than 3D allows. Without
+any corner refinement, linear (P1) triangles, which is what a $z$-invariant field on lowest-order Nédélec elements
+reduces to, give crossing errors of $+333$, $+201$, $+119$, $+75$, $+45$, $+27$ and $+17$ MHz for $h$ from
+\SI{1.131}{mm} down to \SI{0.141}{mm}, with orders between successive meshes of $1.36$ to $1.51$: close to the predicted
+$\tfrac43$. Quadratic (P2) triangles, still without refinement, have smaller errors ($+38$ to $+11$ MHz) but orders of
+only $1.13$ to $1.26$: raising the degree does not help, as \cref{eq:cb-rate} says. The 3D values are of the same
+size as the 2D P1 ones (\SI{43.5}{MHz} against \SI{75}{MHz} at $h = \SI{0.4}{mm}$; the two kinds of mesh are not comparable
+element for element) but have not yet reached the asymptotic regime, which explains their unsteady orders.
+
+The other re-entrant corners of the outline, where the guides bend by \ang{15} to \ang{55}, have interior angles of
+\ang{195} to \ang{235} and exponents $\lambda = 0.92$ down to $0.77$; they are singular too, but more weakly, and limit the
+rate only to $h^{2\lambda}\ge h^{1.53}$.
+
+\subsection{Grading the mesh towards the corners}
+
+The remedy is to make the elements small where the field varies fast, as for the strip edges of \cref{sec:fs-mesh}.
+How small? Near the corner the $(p+1)$-th derivatives of $E_z$ behave like $r^{\lambda - p - 1}$. On an element of
+size $s$ at distance $r$, the interpolation error of the gradient is of order $s^p\abs{D^{p+1}E_z}\sim s^pr^{\lambda-p-1}$,
+and over the element's area $s^2$ it contributes $s^{2p+2}r^{2(\lambda-p-1)}$ to the squared energy error. A good mesh
+spreads the error evenly: every element should contribute what an element of size $h$ contributes at the edge of the
+graded zone, $r = R$. Setting $s^{2p+2}r^{2(\lambda-p-1)} = h^{2p+2}R^{2(\lambda-p-1)}$ and taking the root gives
+\begin{equation}
+  s(r) = h\Bigl(\frac rR\Bigr)^\mu, \qquad \mu = 1 - \frac{\lambda}{p+1}, \qquad r < R ,
+  \label{eq:cb-grading}
+\end{equation}
+with $R$ the radius of the graded zone. For P1 at a \ang{270} corner, $\mu = \tfrac23$; for P3, $\mu = \tfrac56$. The
+number of elements stays proportional to $h^{-2}$, and the energy error recovers the smooth rate $h^p$, so $\Mat S$
+converges like $h^{2p}$ again \parencite{BabuskaKelloggPitkaranta1979}. This algebraic grading is what the 2D reference
+uses.
+
+In 3D we used a simpler, two-level grading: edges of length $h/4$ within a distance $h$ of the eight \ang{270}
+corners, rising linearly to $h$ at $4h$. Its radii scale with $h$, so the four meshes form one family. \Cref{tab:cb-3d}
+lists the results. The grading cuts the error of the finest mesh by a factor $3.5$, from \SI{43.5}{} to
+\SI{12.4}{MHz}, for about twice the number of edges. But it does not restore a clean rate: the errors are
+$+38.6$, $+13.6$, $+17.4$, $+12.4$ MHz, not monotone, with orders $3.0$, $-0.70$ and $0.97$.
+
+There are two reasons, one of principle and one practical. The principle first: a zone whose element size is $h/4$
+is still a uniform refinement near the corner, with a smaller constant; on this family the corner still dictates
+$\Order(h^{4/3})$, only $4^{4/3}\approx6$ times smaller. To change the rate the element size at the corner must shrink
+faster than $h$, as in \cref{eq:cb-grading}. The practical reason is noise. The crossing is the intersection of two
+nearly flat curves with opposite slopes of \SI{0.055}{dB} per \SI{100}{MHz}, so an error of only \SI{0.001}{dB} in the
+difference $\abs{S_{12}} - \abs{S_{14}}$ moves the crossing by \SI{1}{MHz}. Each unstructured mesh places its elements
+differently near the corners, and differences of a few thousandths of a decibel from one mesh to the next, invisible
+in any plot of $\abs{S}$, become changes of several megahertz in $f_\times$. The other quantities converge more
+cleanly: the level at the crossing has errors $-0.0032$, $-0.0030$, $-0.0018$, $-0.0011$ dB (orders $0.2$, $1.5$, $1.4$),
+the quadrature phase $-0.48$, $+0.10$, $-0.08$, $-0.03$ degrees, and the frequency of the $\abs{S_{11}}$ minimum $-14.2$,
+$-22.3$, $-3.1$, $+1.5$ MHz.
+
+\begin{table}[t]
+  \centering\small
+  \caption{3D crossing frequency (PEC walls) on the uniform and corner-graded mesh families, and its error against the
+    2D reference \SI{19.8857413}{GHz}. Uniform values from the first run of check~12 (as recorded in check~17); graded
+    values, edge counts and memory from check~12 (finest level: 10 frequencies plus direct solves at the estimates,
+    validated against a 91-point sweep to \SI{1}{Hz} on the \SI{0.566}{mm} level).}
+  \label{tab:cb-3d}
+  \begin{tabular}{lcccc}
+    \toprule
+    nominal $h$ [\si{mm}] & 1.131 & 0.800 & 0.566 & 0.400\\
+    \midrule
+    uniform: $f_\times$ [\si{GHz}] & 19.9686 & 19.9534 & 19.9461 & 19.9292\\
+    \quad error [\si{MHz}] & $+82.8$ & $+67.6$ & $+60.4$ & $+43.5$\\
+    graded: edges & \num{58819} & \num{102592} & \num{206030} & \num{456573}\\
+    \quad $f_\times$ [\si{GHz}] & 19.9243 & 19.8994 & 19.9031 & 19.8981\\
+    \quad error [\si{MHz}] & $+38.6$ & $+13.6$ & $+17.4$ & $+12.4$\\
+    \quad LU entries & $7.6\times10^6$ & $1.7\times10^7$ & $5.5\times10^7$ & $2.0\times10^8$\\
+    \quad factorisation per frequency & \SI{0.7}{s} & \SI{1.9}{s} & \SI{9.5}{s} & \SI{66}{s}\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Second-order elements and a power-law grading}
+
+The two observations of the previous subsection say what a better 3D computation needs: an element whose smooth-region
+error is small, so that the corners are the only problem, and a grading that changes the corner rate instead of its
+constant. The second-order Nédélec elements of \cref{sec:f3-order2} provide the first: on smooth fields $\Mat S$
+converges as $h^4$. The power-law grading \eqref{eq:cb-grading} provides the second, provided its radius stays fixed
+as $h$ shrinks.
+
+Check~20 (\code{checks/check\_20\_combiner\_p2.py}) puts the two together. Around every singular corner the element size
+is $s(r) = h(r/R)^\mu$ within a fixed radius $R = \SI{1.5}{mm}$, with $\mu = 1 - \lambda/(p+1) = 1 - (2/3)/3 = 7/9$ at the
+\ang{270} corners for $p = 2$ (and the corresponding values at the weaker corners), floored at a minimum size that
+also scales with $h$. Halving $h$ then halves every element size, including those at the corners: the meshes form one
+family, and \cref{eq:cb-grading} predicts that the crossing error falls as $h^4$, as on a smooth problem. The mesh has
+a single layer of elements across the height of the half model: \cref{sec:cb-2d} will show that the exact field does
+not depend on $z$, so no resolution is needed in that direction, and with second-order elements one layer represents
+it well (a probe at $h = \SI{1.131}{mm}$ gave \SI{+9.0}{MHz} with one layer against \SI{+11.6}{MHz} on an isotropic mesh).
+The targets were written before the first run: crossing within \SI{2}{MHz} of the reference on the finest level and
+decreasing, observed order at least $3$, level within \SI{0.002}{dB}, phase within \ang{0.05}, $\abs{S_{11}}$ minimum
+within \SI{2}{MHz}.
+
+The result is a change of scale. On the four meshes $h = \SI{1.131}{}$, \SI{0.8}{}, \SI{0.566}{} and \SI{0.4}{mm} the
+crossing errors against the 2D reference are
+\[
+  +8.99,\quad +0.91,\quad -0.04,\quad -0.10\ \si{MHz} ,
+\]
+with a least-squares order of $3.2$ over the three finest levels. On the finest mesh, \num{421602} unknowns and
+\SI{3.2}{GB} of peak memory, the crossing is within \SI{0.1}{MHz} of the reference, against \SI{12.4}{MHz} for the
+first-order graded mesh of about the same size (\num{456573} edges). The level at the crossing is off by
+$1.5\times10^{-6}$\,dB, the quadrature phase by $4\times10^{-4}$ degrees, the $\abs{S_{11}}$ minimum by \SI{-0.10}{MHz}, and the
+lossless $\Mat S$ is unitary to $2\times10^{-14}$. With aluminium walls on the finest mesh the crossing is
+\SI{46}{kHz} below the aluminium reference, and the shift caused by the walls, \SI{-2.362}{MHz}, agrees with the
+reference shift of \SI{-2.416}{MHz} to \SI{0.05}{MHz}. Already the second mesh, $h = \SI{0.8}{mm}$ with \num{105278}
+unknowns and $1.6\times10^7$ LU entries, is within \SI{0.9}{MHz}: fourteen times closer than the finest first-order
+mesh, with twelve times fewer LU entries.
+
+One sub-check fails, and only on its second clause. Sub-check 20.1 asks for the finest error to be below \SI{2}{MHz}
+(it is twenty times below) \emph{and} for $\abs{\text{error}}$ to decrease from level to level. It does not: the error
+changes sign between \SI{0.8}{} and \SI{0.566}{mm}, so the \SI{0.566}{mm} value, \SI{41}{kHz}, is accidentally small and
+the \SI{99}{kHz} of the finest mesh lies above it. The single layer in $z$ explains it. A probe after the run with two
+layers moved the crossing by a few hundred kilohertz at these meshes (at $h = \SI{0.8}{mm}$, \SI{+0.905}{MHz} with one
+layer and \SI{+1.287}{MHz} with two; at \SI{0.566}{mm}, \SI{-0.041}{} and \SI{+0.171}{MHz}): the one-layer discretisation
+has an error of its own, which does not scale with the in-plane $h$, and below about \SI{0.2}{MHz} it decides the sign.
+The $\abs{S_{11}}$ minimum shows the same offset of \SI{-0.1}{MHz} on the two finest meshes. A monotone sequence would
+need two layers down to $h = \SI{0.4}{mm}$, about a million unknowns, beyond the \SI{6}{GB} memory cap. The target was not
+changed.
+
+\Cref{fig:cb-conv} puts all the convergence data together. In the left panel the crossing frequencies are plotted
+against $h$: the first-order 3D families approach the reference from above, the graded one much faster, while the
+second-order 3D results and the high-order 2D results sit on the reference line from the second mesh on. In the right
+panel the errors are on logarithmic axes: the ungraded solutions follow slopes of about $\tfrac43$, the graded P2 and
+P3 solutions fall at rates of $4$ to $5$ and near $8$, the first-order 3D graded errors stall around \SI{12}{} to
+\SI{17}{MHz}, and the second-order 3D errors fall with the 2D P2 errors down to about \SI{0.1}{MHz}, where the single
+layer in $z$ stops them.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=16mm}, width=0.5\linewidth,
+        height=0.5\linewidth, grid=major, legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[xlabel={nominal $h$ [\si{mm}]}, ylabel={$f_\times - \SI{19.88}{GHz}$ [\si{MHz}]},
+          xmin=0, xmax=1.2, ymin=-5, ymax=140, title={\footnotesize (a) crossing frequency},
+          legend pos=north west, legend columns=2]
+        \fill[sred!10] (axis cs:0,8.8) rectangle (axis cs:1.2,111.2);
+        \draw[sred, thick] (axis cs:0,60) -- (axis cs:1.2,60);
+        \node[font=\scriptsize, sred, anchor=south] at (axis cs:0.25,61) {HFSS (Al)};
+        \draw[black, thick] (axis cs:0,5.7413) -- (axis cs:1.2,5.7413);
+        \draw[black, densely dashed] (axis cs:0,3.3256) -- (axis cs:1.2,3.3256);
+        \addplot[sgray, mark=triangle*, thick] table[x=h, y expr=\thisrow{err}+5.7413] {../figures/data/ch08_conv_3d_uniform.dat};
+        \addlegendentry{3D uniform}
+        \addplot[sblue, mark=*, thick] table[x=h, y expr=\thisrow{err}+5.7413] {../figures/data/ch08_conv_3d_graded.dat};
+        \addlegendentry{3D graded}
+        \addplot[sgreen!70!black, mark=square*, mark size=1.5pt] table[x=h, y expr=\thisrow{err}+5.7413] {../figures/data/ch08_conv_2d_p2.dat};
+        \addlegendentry{2D P2 graded}
+        \addplot[sorange, mark=diamond*, mark size=2pt] table[x=h, y expr=\thisrow{err}+5.7413] {../figures/data/ch08_conv_2d_p3.dat};
+        \addlegendentry{2D P3 graded}
+        \addplot[sred, mark=pentagon*, thick] table[x=h, y expr=\thisrow{err}+5.7413] {../figures/data/ch08_conv_3d_p2.dat};
+        \addlegendentry{3D order 2}
+      \nextgroupplot[xmode=log, ymode=log, xlabel={nominal $h$ [\si{mm}]}, ylabel={$\abs{f_\times - f_{\text{ref}}}$ [\si{MHz}]},
+          xmin=0.12, xmax=1.3, ymin=1e-5, ymax=1e3, title={\footnotesize (b) error against the 2D reference},
+          legend style={at={(-0.15,-0.22)}, anchor=north, font=\scriptsize}, legend columns=4,
+          fixed log x, xtick={0.2,0.3,0.5,0.7,1}]
+        \addplot[sgray, mark=triangle*, thick] table[x=h, y=err] {../figures/data/ch08_conv_3d_uniform.dat};
+        \addlegendentry{3D uniform}
+        \addplot[sblue, mark=*, thick] table[x=h, y=err] {../figures/data/ch08_conv_3d_graded.dat};
+        \addlegendentry{3D graded}
+        \addplot[sgray, mark=o, densely dashed] table[x=h, y=err] {../figures/data/ch08_conv_2d_p1u.dat};
+        \addlegendentry{2D P1 ungraded}
+        \addplot[sgreen!70!black, mark=square, densely dashed] table[x=h, y=err] {../figures/data/ch08_conv_2d_p2u.dat};
+        \addlegendentry{2D P2 ungraded}
+        \addplot[sgreen!70!black, mark=square*, mark size=1.5pt] table[x=h, y=err] {../figures/data/ch08_conv_2d_p2.dat};
+        \addlegendentry{2D P2 graded}
+        \addplot[sorange, mark=diamond*, mark size=2pt] table[x=h, y=err] {../figures/data/ch08_conv_2d_p3.dat};
+        \addlegendentry{2D P3 graded}
+        \addplot[sred, mark=pentagon*, thick] table[x=h, y=abserr] {../figures/data/ch08_conv_3d_p2.dat};
+        \addlegendentry{3D order 2}
+        \addplot[black, thin, domain=0.14:1.0] {120*x^(4/3)};
+        \node[font=\scriptsize, anchor=north west] at (axis cs:0.15,9) {$h^{4/3}$};
+        \draw[sred, densely dotted, thick] (axis cs:0.12,56.7) -- (axis cs:1.3,56.7);
+        \node[font=\scriptsize, sred, anchor=south west] at (axis cs:0.125,90) {$\abs{\text{HFSS} - \text{ref.}}$, Al};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Convergence of the crossing frequency $\abs{S_{12}} = \abs{S_{14}}$. (a) Values against $h$ (PEC walls; the
+    HFSS value, with aluminium walls, is shown with the band $\pm\SI{51}{MHz}$ that its tolerance $\Delta S = 0.005$
+    allows, \cref{sec:cb-hfss}; the aluminium walls themselves move the answer by only \SI{-2.4}{MHz}, the gap between the
+    two black lines, solid for the 2D PEC reference and dashed for aluminium). (b) Errors against the 2D reference on logarithmic axes (for the second-order 3D results, the absolute
+    value: the errors on the two finest meshes are negative, \SI{-0.04}{} and \SI{-0.10}{MHz}). Ungraded meshes follow
+    the corner-limited rate $h^{4/3}$ whatever the degree; algebraically graded P2 and P3 converge at rates of $4$--$5$
+    and $8$; second-order 3D elements with the power-law grading of a fixed radius reach \SI{0.1}{MHz}. Data: checks
+    12, 17 and 20, \code{book/scripts/ch08\_extract.py} and \code{ch08\_p2.py}.}
+  \label{fig:cb-conv}
+\end{figure}
+
+\begin{insummary}
+At a \ang{270} corner $E_z\sim r^{2/3}$ and the magnetic field $\sim r^{-1/3}$. On uniform meshes this limits $\Mat S$
+to $\Order(h^{4/3})$ for any degree; the 2D solver shows it cleanly, and the 3D uniform meshes were \SI{43.5}{MHz} off
+at $h = \SI{0.4}{mm}$, outside their own Richardson bound. A two-level grading cuts the 3D error 3.5 times, to
+\SI{12.4}{MHz}, but mesh noise, amplified by the flat crossing, hides any rate; algebraic grading $s\propto r^\mu$ with
+$\mu = 1 - \lambda/(p+1)$ and a fixed radius restores the smooth rate. With second-order elements and this grading
+(check~20) the 3D crossing converges at order $3.2$ to within \SI{0.1}{MHz} of the reference; the single element layer
+in $z$ makes the last two errors change sign, the one failed clause.
+\end{insummary}
+
+%======================================================================================================================
+\section{A two-dimensional reference from an exact reduction}
+\label{sec:cb-2d}
+
+\subsection{Why we need a reference, and where to find one}
+
+The previous section showed that 3D refinement alone cannot tell us how accurate our crossing frequency is: the
+extrapolated error bars were too small, and HFSS, which is not a converged reference either, sits in the middle of
+the range. We need a solution of the same mathematical problem that is accurate to a level far below the differences we
+want to judge, a few megahertz. Building it in 3D would need meshes far beyond the desktop's memory. Fortunately, this
+particular device does not need 3D at all.
+
+\subsection{The field is \texorpdfstring{$E_z(x,y)\,\zh$}{Ez(x,y) z}: a proof by construction}
+
+The combiner is a prism: its outline does not depend on $z$, its floor $z = 0$ and lid $z = d$ (with $d = b/2 =
+\SI{85}{mil}$ the model height) are flat and perfectly conducting, and the incident TE$_{10}$ field at every port is
+vertical and does not depend on $z$ either. This suggests trying a field of the form
+\[
+  \Ev = E_z(x,y)\,\zh ,
+\]
+vertical and independent of $z$, and checking whether it can satisfy every equation and every boundary condition of
+the 3D problem.
+
+\emph{Maxwell's equation.} The curl of a field $(0,0,E_z)$ with $E_z$ independent of $z$ is
+$\curl\Ev = (\partial_yE_z, -\partial_xE_z, 0)$. Apply the curl again to this field $(A, B, 0)$, whose components do not
+depend on $z$ either: $\curl(A,B,0) = (-\partial_zB, \partial_zA, \partial_xB - \partial_yA) = (0, 0,
+-\partial_{xx}E_z - \partial_{yy}E_z)$. So the curl--curl equation of \cref{ch:fem3d} in air, $\curl\curl\Ev -
+k_0^2\Ev = 0$, has only a $z$ component, and it reads
+\begin{equation}
+  \frac{\partial^2E_z}{\partial x^2} + \frac{\partial^2E_z}{\partial y^2} + k_0^2E_z = 0 \qquad\text{in the outline } \Omega .
+  \label{eq:cb-helmholtz}
+\end{equation}
+Gauss's law $\divg\Ev = \partial_zE_z = 0$ holds automatically.
+
+\emph{Floor and lid.} Their normal is $\pm\zh$, parallel to $\Ev$, so the tangential field $\nv\times\Ev$ vanishes
+there without any condition on $E_z$.
+
+\emph{Side walls.} Their normal is horizontal, so the vertical $\Ev$ is entirely tangential, and the PEC condition
+requires $E_z = 0$ on the walls.
+
+\emph{Ports.} The TE$_{10}$ mode of the half-height guide is $E_z = E_0\sin(\pi s/a)$, with $s$ the coordinate across the
+port; it is of the assumed form.
+
+So a solution of the 2D Helmholtz equation \eqref{eq:cb-helmholtz} in the outline, zero on the walls and with the right
+port conditions, satisfies \emph{all} the equations and boundary conditions of the 3D problem. The 3D problem with
+absorbing ports has only one solution (two solutions would differ by a source-free field that carries no power out of
+any port; such a field could only be a resonance trapped inside the device without touching the ports, and there is
+none here). Therefore the 2D field \emph{is} the 3D field. This is why no mode with a vertical variation is ever
+excited: excitation and geometry are both invariant in $z$, and the invariant solution already satisfies everything.
+Devices of this kind, whose features all lie in the plane of the magnetic field, are called \emph{H-plane} devices
+\parencite{Marcuvitz1951}.
+
+One more consequence: the S-matrix does not depend on the height at all. The power of a port mode is the height times
+the power per unit height, the same factor at all four ports, and it cancels in every ratio $b_i/a_j$. The half model
+and the full device, \SI{85}{} or \SI{170}{mil} high, have exactly the same $\Mat S$.
+
+The 3D solver knows none of this. It represents a general vector field on tetrahedra, and its error is that of a 3D
+discretisation even though the exact field is two-dimensional. One might hope to exploit the $z$-invariance by
+meshing with a few flat layers of elements; we tried, and it does not work with lowest-order elements: at
+\SI{20}{GHz} and $h = \SI{0.5}{mm}$ in the plane, one layer gives $\abs{S_{12}} = 0.674$, two layers $0.695$, four
+layers $0.699$, and an isotropic mesh $0.700$. The Whitney field on flat, elongated tetrahedra is poor even when the
+exact field does not vary across them.
+
+\subsection{The 2D problem with modal ports}
+
+We now solve \cref{eq:cb-helmholtz} directly, as accurately as possible. Write $\psi = E_z$. Multiply by a test function
+$v$ that vanishes on the walls, integrate over $\Omega$ and integrate by parts (Green's first identity):
+\[
+  \int_\Omega\bigl(\nabla\psi\cdot\nabla v - k_0^2\psi v\bigr)\,\dd A - \sum_{\text{ports}}\int_\Gamma\frac{\partial\psi}
+  {\partial n}\,v\,\dd s = 0 ,
+\]
+where $\partial/\partial n$ is the derivative along the outward normal of each port segment $\Gamma$; on the walls
+$v = 0$ and the boundary term vanishes. As in 3D, the bilinear form has no complex conjugate, so the matrix will be
+complex symmetric and $\Mat S$ reciprocal on every mesh.
+
+The port term needs $\partial\psi/\partial n$ on $\Gamma$, which we obtain from the field in the straight arm behind the
+port. Let $\xi\ge0$ be the distance down the arm (along the outward normal) and $s\in[0,a]$ the coordinate across it. In
+the arm, every solution of \cref{eq:cb-helmholtz} that vanishes on the two side walls is a sum of modes,
+\[
+  \psi = \sum_{m\ge1}\bigl[a_m\ee^{+\jj\beta_m\xi} + b_m\ee^{-\jj\beta_m\xi}\bigr]\varphi_m(s), \qquad
+  \varphi_m = \sqrt{\tfrac2a}\sin\frac{m\pi s}{a}, \qquad \beta_m = \sqrt{k_0^2 - (m\pi/a)^2} ,
+\]
+with $a_m$ the amplitude of the wave travelling towards the device and $b_m$ that of the outgoing wave. For $m = 1$,
+$\beta_1$ is real; for $m\ge2$ the root is taken with negative imaginary part, so that $\ee^{-\jj\beta_m\xi}$ decays
+away from the device. The $\varphi_m$ are orthonormal, so on the port ($\xi = 0$)
+\[
+  c_m\equiv a_m + b_m = \int_\Gamma\psi\,\varphi_m\,\dd s ,
+\]
+and the normal derivative on the port is
+\[
+  \frac{\partial\psi}{\partial n} = \frac{\partial\psi}{\partial\xi}\Big|_{\xi=0} = \sum_m\jj\beta_m(a_m - b_m)\varphi_m
+  = \sum_m\jj\beta_m(2a_m - c_m)\varphi_m .
+\]
+This expresses the normal derivative through the given incident amplitudes $a_m$ and the trace of $\psi$ itself: it is
+an exact \emph{Dirichlet-to-Neumann} condition when all modes are kept. Inserting it into the weak form and
+discretising $\psi = \sum_iu_iN_i$ with basis functions $N_i$ gives, with the port vectors $P_m[i] = \int_\Gamma
+\varphi_mN_i\,\dd s$ (so that $c_m = \vec P_m^\T\vec u$) and the stiffness and mass matrices $\Mat K$ and $\Mat M$,
+\begin{equation}
+  \Bigl(\Mat K - k_0^2\Mat M + \sum_{\text{ports}}\sum_{m=1}^{M}\jj\beta_m\vec P_m\vec P_m^\T\Bigr)\vec u =
+  \sum_{\text{ports}}\sum_{m=1}^{M}2\jj\beta_ma_m\vec P_m .
+  \label{eq:cb-dtn}
+\end{equation}
+The port term is a complex-symmetric update of rank $M$ per port; the code keeps the matrix sparse by adding one
+unknown per mode, as in the bordered system of \cref{ch:fem3d}. Exciting port $j$ with $a_1 = 1$ and reading
+$c_1$ at port $i$ gives $S_{ij} = c_1^{(i)} - \delta_{ij}$. All four ports are WR42, so the power normalisation is the
+same at each and cancels.
+
+With $M$ modes kept, the modes beyond $M$ see a reflecting condition. A single mode, $M = 1$, is what the 3D waveports
+use; it is exact only if the evanescent modes have died out on the port face. We use $M = 10$, and compare with $M = 1$
+below.
+
+For the elements we use Lagrange triangles of degree $p = 2$ (P2) and $p = 3$ (P3): the outline is a polygon, so
+straight-sided triangles represent it exactly. The mesh is graded algebraically, \cref{eq:cb-grading}, around every
+corner whose exponent $\lambda = \pi/\alpha$ is not an integer and is below $p+1$, each with its own $\lambda$, within
+$R = \SI{1.5}{mm}$; all sizes scale with $h$, so the meshes form one family in which Richardson extrapolation is
+legitimate.
+
+\subsection{Testing the reference before trusting it}
+
+A reference must itself be verified, against problems whose answers are known independently. Check~17 runs three
+such tests (\cref{tab:cb-2dtests}).
+
+\emph{A straight guide.} A WR42 section of \SI{20}{mm} at \SI{20}{GHz} must give $S_{21} = \ee^{-\jj\beta L}$ and $S_{11}
+= 0$. The P2 error decreases from $1.4\times10^{-4}$ to $5.2\times10^{-7}$ as $h$ goes from \SI{1}{} to \SI{0.25}{mm},
+an observed order of $4.04$; the P3 error reaches $2.6\times10^{-11}$, order $6.12$. These are the predicted orders
+$2p$ for a smooth problem: the field error is $\Order(h^p)$ in energy, and $\Mat S$, a stationary functional, has
+twice the order. The test also checks the sign convention: a sign error in $\jj\beta_m$ would give $\ee^{+\jj\beta L}$.
+
+\emph{A thick iris.} A symmetric inductive iris in WR42 (aperture $a/2$, thickness \SI{1}{mm}) has four \ang{270}
+corners, the same type as the combiner's. Its exact S-parameters come from an independent method, mode matching,
+written for this purpose: the field in the guide and in the aperture is expanded in modes, the tangential fields are
+matched at the two planes, and the result is extrapolated in the number of modes (100 to 1600; the edge singularity
+makes the convergence in the number of modes algebraic). With the ports only \SI{3}{mm} from the iris, so that
+evanescent modes reach them, P3 elements on the graded mesh with $M = 10$ agree with mode matching to
+$1.2\times10^{-8}$. With a single port mode, $M = 1$, the difference is $5\times10^{-3}$: on such a short arm the
+multimode port is essential.
+
+\emph{Unitarity.} On the combiner itself, $\max\abs{\Mat S^{\mathsf H}\Mat S - \Mat I} = 2.4\times10^{-15}$ and
+$\max\abs{\Mat S - \Mat S^\T} = 2.1\times10^{-15}$.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Self-tests of the 2D reference (check~17), with targets fixed before the first run.}
+  \label{tab:cb-2dtests}
+  \setlength{\tabcolsep}{4pt}\footnotesize
+  \begin{tabular}{llll}
+    \toprule
+    test & reference & observed & target\\
+    \midrule
+    straight WR42, P2, $h = \SI{0.25}{mm}$ & $\ee^{-\jj\beta L}$, $S_{11} = 0$ & $5.2\times10^{-7}$, order 4.04 & $<10^{-5}$, order $\ge3$\\
+    straight WR42, P3, $h = \SI{0.25}{mm}$ & same & $2.6\times10^{-11}$, order 6.12 & $<10^{-7}$, order $\ge5$\\
+    thick iris, P3, $M = 10$ & mode matching & $1.2\times10^{-8}$ & $<10^{-4}$\\
+    combiner, P2, $M = 10$ & unitary, symmetric & $2.4\times10^{-15}$ & $<10^{-12}$\\
+    lossy WR42 (\cref{sec:cb-al}) & Pozar's $\alpha_c$ & $2.6\times10^{-4}$ (rel.) & $<10^{-3}$\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{The reference result}
+
+The combiner was then solved with P2 on six graded meshes ($h = \SI{1}{}$ down to \SI{0.177}{mm}, up to
+\num{307485} unknowns) and with P3 on five ($h = \SI{1}{}$ down to \SI{0.25}{mm}, up to \num{378205} unknowns). Each
+analysis locates the crossing by a secant iteration on direct solves until the frequency changes by less than
+\SI{1}{kHz}, and the minimum of $\abs{S_{11}}$ by a polynomial fit to direct solves around it. A complete P3 analysis on the
+finest mesh takes about three minutes.
+
+The crossing frequencies on the P3 meshes are \SI{19.8866685}{}, \SI{19.8858064}{}, \SI{19.8857461}{},
+\SI{19.8857416}{} and \SI{19.8857414}{GHz}: the changes shrink by a factor of about 15 per level, an observed order near 8
+(the P2 orders are 4.2 to 5.3). These are faster than the predicted $2p = 6$ and $4$; we do not rely on the precise
+rate, only on two facts: the changes shrink fast, and the extrapolated P2 and P3 limits agree to \SI{0.3}{kHz}. We take
+the larger of the P3 Richardson bound (\SI{23}{Hz}) and the P2--P3 difference (\SI{324}{Hz}) as the uncertainty. The
+reference, with perfectly conducting walls, is
+\begin{equation}
+  \begin{gathered}
+  f_\times = \SI{19.8857413}{GHz}\pm\SI{0.3}{kHz}, \qquad \abs{S_{12}} = \abs{S_{14}} = \SI{-3.052522}{dB},\\
+  \Delta\phi = +\ang{89.8556}, \qquad f_{\min\abs{S_{11}}} = \SI{20.008141}{GHz} ,
+  \end{gathered}
+  \label{eq:cb-ref}
+\end{equation}
+with $\abs{S_{11}} = \SI{-33.465}{dB}$ at its minimum. The single-mode ports, $M = 1$, move the crossing by only
+\SI{-3}{kHz} (the TE$_{20}$ residue of \SI{0.7}{\%} estimated in \cref{sec:cb-geometry} is harmless here), and the
+$\abs{S_{11}}$ minimum by \SI{-8}{kHz}. The reference is therefore four orders of magnitude more accurate than the
+differences between the 3D results and HFSS that we want to judge. \Cref{fig:cb-2dfield} shows its field for the
+combined drive.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.62\linewidth]{../figures/m3b_2d_field.png}
+  \caption{The 2D reference field $\abs{E_z}$ at \SI{20}{GHz} for the combined drive $a_2 = 1$, $a_4 = \jj$ (P2,
+    $h = \SI{0.5}{mm}$, PEC walls; axes in millimetres, origin at vertex 1). Port 1 receives $\abs{b_1}^2 = 1.980$ of
+    the \SI{2}{W}, port 3 $1.2\times10^{-4}$, the same values as the 3D solution of \cref{tab:cb-superposition}. The
+    field is the same at every height. From check~17 (\code{figures/m3b\_2d\_field.png}).}
+  \label{fig:cb-2dfield}
+\end{figure}
+
+\begin{insummary}
+Because outline, lids and port modes are all independent of $z$, the field $E_z(x,y)\zh$ solving the 2D Helmholtz
+equation satisfies every condition of the 3D problem, and by uniqueness it is the 3D solution; $\Mat S$ does not
+depend on the height. Solved with P2/P3 elements on algebraically graded meshes and exact multimode ports, verified on
+a straight guide (orders 4 and 6) and a thick iris (mode matching, $10^{-8}$), it gives the crossing at
+\SI{19.8857413}{GHz} $\pm$ \SI{0.3}{kHz}.
+\end{insummary}
+
+%======================================================================================================================
+\section{Aluminium walls: the HFSS model}
+\label{sec:cb-al}
+
+\subsection{The model and the size of the effect}
+
+The HFSS tutorial gives the floor and side walls a finite-conductivity boundary with the library aluminium,
+$\sigma = \SI{3.8e7}{S/m}$, and keeps the lid perfectly conducting (it is the symmetry plane, not a wall). We replicate
+this exactly. At \SI{20}{GHz} the skin depth of aluminium is $\delta = \SI{0.577}{\micro m}$ and the surface impedance is
+$Z_s = (1+\jj)R_s$ with $R_s = 1/(\sigma\delta) = \SI{0.0456}{\ohm}$ (\cref{sec:f3-zs}); compared with $\eta_0$,
+$\abs{Z_s}/\eta_0 = 1.7\times10^{-4}$. The walls are almost perfect, and every effect of the aluminium is a small
+perturbation of the PEC results.
+
+A hand estimate first. For TE$_{10}$ in a straight aluminium WR42 guide, Pozar's attenuation constant
+(\cref{eq:f3-alphac}) is $\alpha_c = \SI{0.0551}{Np/m} = \SI{0.479}{dB/m}$. A wave crossing the \SI{63.7}{mm} of the
+combiner would lose about $0.479\times0.0637 = \SI{0.031}{dB}$: this is what the wall loss should be, roughly.
+
+\subsection{Wall loss in 3D, and the power-loss method}
+
+In the 3D solver, the aluminium enters as the Leontovich condition $\nv\times\Ev = Z_s\Hv_t$ on every face except the
+ports and the lid (\code{fem3d.ImpedanceWall}, \cref{sec:f3-zs}). The edges on the walls are no longer removed, so the
+problem grows: on the \SI{0.566}{mm} graded mesh, \num{183636} unknowns instead of \num{148791}, and the finest mesh
+($h = \SI{0.4}{mm}$) no longer fits the memory cap. The discrete energy balance of \cref{ch:fem3d} gives the power
+absorbed by the walls exactly, as $1 - \sum_i\abs{S_{iq}}^2$ for a unit wave at port $q$. At \SI{20}{GHz} on the
+\SI{0.566}{mm} mesh it is $0.842\,\%$ of the input for excitation at port 1 and $0.835\,\%$ at port 2, that is
+$-10\log_{10}(1 - 0.0084) = \SI{0.037}{dB}$, close to the hand estimate.
+
+Check~13 compares this with the power-loss method (\cref{eq:f3-powerloss}): the loss $\tfrac12R_s\oint\abs{\Hv_t}^2\,\dd S$
+evaluated with the PEC field on the same mesh. It gives $0.820\,\%$ and $0.813\,\%$, $2.7\,\%$ below the lossy solve
+(and $3.9\,\%$ on the \SI{0.8}{mm} mesh; target $10\,\%$). The difference shrinks with $h$ because the perturbation
+integral uses the magnetic field of the Whitney elements, constant per tetrahedron and only first-order accurate, and
+it is particularly poor next to the corners, where the true $\Hv$ is singular: the wall current crowds at the tip of
+each septum. The hand estimate is \SI{15}{\%} below the computed loss for the same kind of reason (it knows nothing of
+the bends, the wider slot region or the current crowding), and check~13.8 asked only for a factor of two.
+
+\subsection{The lossy 2D reference}
+
+The 2D reduction can be extended to the lossy walls, not exactly but to an accuracy far beyond what we need. The idea:
+the floor is no longer a perfect conductor, so the field can no longer be independent of $z$; but it varies only
+slightly, and in a known way.
+
+\emph{The ansatz.} We look for a field with no vertical magnetic component (a TM$_z$ field) whose vertical electric
+field has a fixed profile in $z$,
+\[
+  E_z = \psi(x,y)\cos\bigl(p(z - d)\bigr), \qquad \nabla_t^2\psi + \kappa^2\psi = 0, \qquad \kappa^2 = k_0^2 - p^2 ,
+\]
+with $\nabla_t$ the gradient in the plane and $p$ a small constant to be found. The other components are
+\[
+  \Ev_t = \frac{1}{\kappa^2}\nabla_t\frac{\partial E_z}{\partial z}, \qquad
+  \Hv_t = \frac{\jj\omega\varepsilon_0}{\kappa^2}\nabla_tE_z\times\zh, \qquad H_z = 0 .
+\]
+Let us verify that these satisfy Maxwell's equations. For Ampère's law $\curl\Hv = \jj\omega\varepsilon_0\Ev$, write
+$\Hv_t = (\jj\omega\varepsilon_0/\kappa^2)(\partial_yE_z, -\partial_xE_z, 0)$. The $z$ component of its curl is
+$(\jj\omega\varepsilon_0/\kappa^2)(-\partial_{xx} - \partial_{yy})E_z = (\jj\omega\varepsilon_0/\kappa^2)\kappa^2E_z =
+\jj\omega\varepsilon_0E_z$, using $\nabla_t^2E_z = -\kappa^2E_z$. The $x$ component is $-\partial_zH_y =
+(\jj\omega\varepsilon_0/\kappa^2)\partial_x\partial_zE_z = \jj\omega\varepsilon_0E_x$, and the $y$ component, $\partial_zH_x$,
+likewise gives $\jj\omega\varepsilon_0E_y$. For Faraday's law $\curl\Ev = -\jj\omega\mu_0\Hv$: the $z$ component is
+$\partial_xE_y - \partial_yE_x = \kappa^{-2}(\partial_x\partial_y - \partial_y\partial_x)\partial_zE_z = 0 = -\jj\omega
+\mu_0H_z$. The $x$ component is $\partial_yE_z - \partial_zE_y = \partial_yE_z - \kappa^{-2}\partial_y\partial_{zz}E_z =
+\partial_yE_z(1 + p^2/\kappa^2) = (k_0^2/\kappa^2)\partial_yE_z$, using $\partial_{zz}E_z = -p^2E_z$; and $-\jj\omega\mu_0
+H_x = -\jj\omega\mu_0(\jj\omega\varepsilon_0/\kappa^2)\partial_yE_z = (k_0^2/\kappa^2)\partial_yE_z$, the same. The $y$
+component follows identically with $x$ and $y$ exchanged and a sign change on both sides. So the ansatz is an exact
+solution of Maxwell's equations for any $\psi$ that solves the 2D Helmholtz equation with $\kappa^2$.
+
+\emph{The lid} $z = d$: $\Ev_t\propto\partial_zE_z\propto\sin(0) = 0$. The PEC condition holds.
+
+\emph{The floor} $z = 0$. The Leontovich condition with the normal $\nv_m = \zh$ pointing out of the metal reads
+$\Ev_t = Z_s\,\zh\times\Hv_t$. Since $\zh\times(\nabla_tE_z\times\zh) = \nabla_tE_z$, the right side is
+$Z_s(\jj\omega\varepsilon_0/\kappa^2)\nabla_tE_z$, and the condition becomes $\partial_zE_z = \jj\omega\varepsilon_0Z_s
+E_z = \jj(k_0Z_s/\eta_0)E_z$ at $z = 0$. With the cosine profile, $\partial_zE_z(0) = p\sin(pd)\,\psi$ and $E_z(0) =
+\cos(pd)\,\psi$, so
+\begin{equation}
+  p\tan(pd) = \jj\frac{k_0Z_s}{\eta_0}, \qquad\text{to first order}\qquad p^2 = \jj\frac{k_0Z_s}{\eta_0d} .
+  \label{eq:cb-floor}
+\end{equation}
+The code solves the exact equation by Newton's method from the first-order root. With $Z_s = (1+\jj)R_s$, $p^2 =
+(\jj - 1)k_0R_s/(\eta_0d)$, so $\kappa^2 = k_0^2 + k_0R_s/(\eta_0d) - \jj k_0R_s/(\eta_0d)$: the floor adds equal
+amounts of phase and attenuation, the signature of an inductive wall. At \SI{20}{GHz}, $\kappa^2 - k_0^2 = (22.6 -
+23.5\jj)\,\si{m^{-2}}$ against $k_0^2 = \SI{1.757e5}{m^{-2}}$.
+
+\emph{The side walls.} Let $\nu$ be the horizontal outward normal of the air, pointing into the metal, so $\nv_m =
+-\nu$. The vertical component of the Leontovich condition is $E_z = Z_s(-\nu\times\Hv_t)_z$. With $\nu\times(\nabla_tE_z
+\times\zh) = \nabla_tE_z\,(\nu\cdot\zh) - \zh\,(\nu\cdot\nabla_tE_z) = -\zh\,\partial_\nu E_z$, this is $E_z =
+Z_s(\jj\omega\varepsilon_0/\kappa^2)\partial_\nu E_z$, a Robin condition on $\psi$:
+\begin{equation}
+  \frac{\partial\psi}{\partial\nu} = -\jj Q\psi, \qquad Q = \frac{\kappa^2\eta_0}{k_0Z_s},
+  \qquad\abs Q\approx\SI{2.4e6}{m^{-1}} .
+  \label{eq:cb-robin}
+\end{equation}
+As $Z_s\to0$, $Q\to\infty$ and the condition becomes $\psi = 0$, the PEC wall. In the weak form it adds the term
+$\jj Q\oint_{\text{walls}}\psi v\,\dd s$, still complex symmetric; the port modes become those of the Robin problem across
+the arm.
+
+\emph{What is neglected.} The ansatz has one flaw: on the side walls, the horizontal tangential electric field
+$\kappa^{-2}\partial_\tau\partial_zE_z$ is not exactly zero, while the Leontovich condition asks it to equal $-Z_sH_z = 0$.
+The residual is of relative size $p^2/\kappa^2\sim\abs{Z_s}/\eta_0\approx10^{-4}$; it would be corrected by a small TE$_z$
+field, which changes the dissipated power (itself first order in $Z_s$) only at second order, about $4\times10^{-6}$~dB
+here. The model reproduces Pozar's attenuation of a straight lossy WR42 guide, both its floor and side-wall terms, to
+$2.6\times10^{-4}$ (check~17.5).
+
+\subsection{What the aluminium changes}
+
+\Cref{tab:cb-al} collects the results. The 2D lossy reference, again with P3 on graded meshes, gives the crossing at
+\SI{19.8833256}{GHz} with an uncertainty of \SI{3}{Hz}, at \SI{-3.088538}{dB}. Compared with perfect walls, the aluminium
+lowers the crossing level by \SI{0.0360}{dB} and moves the crossing \emph{down} by \SI{2.416}{MHz}. The 3D solver,
+solving PEC and aluminium on the same meshes, finds the same shifts, \SI{-0.0367}{dB} and \SI{-2.423}{MHz} on the
+\SI{0.566}{mm} mesh (check~13.12, target \SI{0.003}{dB} and \SI{0.3}{MHz}). The shift is a small perturbation and
+converges much faster than the crossing itself, because most of the discretisation error is common to the two models
+and cancels in the difference.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Effect of the aluminium walls on the crossing and on the reflection minimum: 2D reference (check~17) and 3D
+    (check~13, same meshes for PEC and aluminium; the aluminium answer is the PEC value of the finest level plus the
+    shift on the \SI{0.566}{mm} level, with the PEC bound plus the change of the shift between the last two levels).}
+  \label{tab:cb-al}
+  \begin{tabular}{lccc}
+    \toprule
+    & 2D PEC & 2D aluminium & shift (2D; 3D)\\
+    \midrule
+    $f_\times$ [\si{GHz}] & 19.8857413 & 19.8833256 & \SI{-2.416}{MHz}; \SI{-2.423}{MHz}\\
+    level at $f_\times$ [\si{dB}] & $-3.05252$ & $-3.08854$ & $-0.0360$; $-0.0367$\\
+    $\Delta\phi$ at $f_\times$ & \ang{89.856} & \ang{89.872} & \ang{+0.017}; \ang{+0.018}\\
+    $f_{\min\abs{S_{11}}}$ [\si{GHz}] & 20.00814 & 20.00592 & \SI{-2.22}{MHz}; \SI{-2.21}{MHz}\\
+    \bottomrule
+  \end{tabular}\par\smallskip
+  3D aluminium answer: $f_\times = \SI{19.8957(100)}{GHz}$ at \SI{-3.0893(14)}{dB};
+  $f_{\min\abs{S_{11}}} = \SI{20.0074(93)}{GHz}$.
+\end{table}
+
+Why down? \Cref{sec:f3-zs} showed that the reactive part of $Z_s$ increases the phase constant of a guide by exactly
+as much as the resistive part attenuates it, $\delta\beta = \alpha_c$: an inductive wall acts as if the walls were
+moved outwards by about $\delta/2$, making the guide electrically slightly larger. The device is designed around
+electrical lengths $\beta L$, such as the even--odd phase drift that sets the 3\,dB split, so a larger $\beta$ at a given
+frequency is like a higher frequency, and the whole response slides down. A rough estimate: to keep $\beta$ unchanged
+the frequency must drop by $\Delta f$ with $(\dd\beta/\dd f)\Delta f = -\alpha_c$. From $\beta^2 = k_0^2 - (\pi/a)^2$,
+$\dd\beta/\dd f = (k_0/\beta)(2\pi/c_0)$, so
+\[
+  \Delta f\approx-\frac{\alpha_c\,\beta\,c_0}{2\pi k_0} = -\frac{0.0551\times298.3\times\num{2.998e8}}{2\pi\times419.2}\,\si{Hz}
+  = \SI{-1.87}{MHz} ,
+\]
+of the right sign and about \SI{80}{\%} of the computed \SI{-2.42}{MHz}; the rest comes from the junction itself,
+where, as for the loss, the current is stronger than in a straight guide.
+
+The total deficit at the crossing, $\SI{-3.0885}{dB}$ against the ideal $\SI{-3.0103}{dB}$, is \SI{0.078}{dB}: about
+\SI{0.042}{dB} of misdirected power, already present with perfect walls, plus \SI{0.036}{dB} of wall loss. The study
+note we wrote before the computation had guessed \SI{0.03}{dB} of loss and \enquote{less than half} of the deficit; the
+computed share is \SI{46}{\%}.
+
+\begin{insummary}
+Aluminium walls ($R_s = \SI{0.0456}{\ohm}$) absorb \SI{0.84}{\%} of the power (\SI{0.037}{dB}); the power-loss estimate
+from the PEC field agrees to \SI{3}{\%}. An exact TM$_z$ ansatz with a $\cos(p(z-d))$ profile reduces the lossy problem
+to 2D with a floor wavenumber and a Robin side-wall condition, accurate to $|Z_s|/\eta_0$. The walls lower the
+crossing by \SI{0.036}{dB} and \SI{2.42}{MHz} (an inductive wall makes the guide electrically larger); 3D and 2D agree on
+both shifts.
+\end{insummary}
+
+%======================================================================================================================
+\section{Comparison with HFSS, and what it teaches}
+\label{sec:cb-hfss}
+
+\subsection{How uncertain is the HFSS number?}
+
+HFSS does not report an error bar. It refines its mesh adaptively until no entry of $\Mat S$ changes by more than a
+tolerance $\Delta S$ between two successive passes; the tutorial uses $\Delta S = 0.005$, at \SI{20}{GHz}, with at most
+15 passes. That is a statement about $\Mat S$, a complex number, and we must translate it into the quantities we
+compare: frequencies and decibels.
+
+\emph{The crossing.} Let $g(f) = \abs{S_{12}(f)} - \abs{S_{14}(f)}$, so that $g(f_\times) = 0$. Near the crossing $g$ is
+linear, $g(f)\approx g'\,(f - f_\times)$. If a perturbation changes $S_{12}$ by a complex amount of modulus at most
+$\Delta S$, then $\abs{S_{12}}$ changes by at most $\Delta S$ (the modulus of a sum differs from the modulus of one term
+by at most the modulus of the other), $g$ moves by up to $\Delta S$, and the root moves by up to $\Delta S/\abs{g'}$. If
+$S_{12}$ and $S_{14}$ move by $\Delta S$ each in opposite directions, the root moves twice as far. The slope comes from
+the tutorial's own curves, where $\abs{S_{12}}$ and $\abs{S_{14}}$ change by $-0.060$ and $+0.061$\,dB per \SI{100}{MHz}
+around \SI{-3.09}{dB}. Converting decibels to magnitude with $\dd\abs S = \abs S\,(\ln10/20)\,\dd(\text{dB})$ and
+$\abs S = 10^{-3.09/20} = 0.7006$,
+\[
+  \abs{g'} = 0.7006\times\frac{\ln10}{20}\times\frac{0.060 + 0.061}{\SI{100}{MHz}} = \frac{0.00976}{\SI{100}{MHz}} ,
+  \qquad \frac{\Delta S}{\abs{g'}} = \frac{0.005}{0.00976}\times\SI{100}{MHz} = \SI{51}{MHz} .
+\]
+So a tolerance of $0.005$ allows the crossing to move by about \SI{51}{MHz}, and by \SI{102}{MHz} in the worst case. Our
+own curves have slightly smaller slopes and give \SI{54}{} to \SI{56}{MHz}. On top of this, HFSS's numbers are read on
+its \SI{10}{MHz} sweep grid, a further $\pm\SI{5}{MHz}$.
+
+\emph{The reflection minimum.} Near its minimum $f_0$, $S_{11}(f)\approx S_0 + S'(f - f_0)$, and $f_0$ is the minimum of
+$\abs{S_{11}}$ precisely because $S_0$ is orthogonal to $S'$ in the complex plane. Adding a perturbation $\delta$ moves the
+minimum to $f_0 - \Real(\delta\overline{S'})/\abs{S'}^2$, by at most $\Delta S/\abs{S'}$. With $\abs{S'} = 0.114$ per
+\si{GHz} this is \SI{44}{MHz}.
+
+\emph{The level.} A change of $0.005$ in a transmission of $0.70$ is $20\log_{10}(1 + 0.005/0.70) = \SI{0.062}{dB}$.
+
+These numbers are scales, not guarantees. $\Delta S$ is the change between two passes, not the distance to the exact
+answer, which can be larger, as our own uniform-mesh Richardson bound showed, or smaller.
+
+\subsection{The comparison}
+
+\Cref{tab:cb-compare} and \cref{fig:cb-conv} put the three solutions side by side: HFSS, our 3D solver (first order on
+uniform and graded meshes, second order on power-law graded meshes), and the 2D reference. With aluminium walls, like for like:
+\begin{itemize}
+  \item the \emph{level} at the crossing agrees remarkably well: HFSS \SI{-3.09}{dB}, our 3D \SI{-3.0893}{dB}, the
+    reference \SI{-3.08854}{dB}; HFSS is within \SI{0.0015}{dB} of the reference, forty times less than its tolerance;
+  \item the \emph{crossing frequency} of HFSS, \SI{19.94}{GHz}, is \SI{56.7}{MHz} above the reference; that is $1.1$
+    times its single-entry tolerance computed from its own slopes (\SI{51}{MHz}), or $1.0$ times with ours
+    (\SI{56}{MHz}), well inside the worst case (\SI{102}{} to \SI{112}{MHz}). Our first-order graded 3D answer is \SI{12.4}{MHz}
+    above the reference, a relative error of $6.2\times10^{-4}$; the second-order one is \SI{46}{kHz} below it;
+  \item the \emph{reflection minimum} of HFSS, \SI{20.04}{GHz}, is \SI{34}{MHz} above the reference, $0.8$ times its
+    tolerance (\SI{44}{MHz}); our first-order minimum is \SI{1.5}{MHz} above, the second-order one \SI{0.10}{MHz}
+    below (PEC).
+\end{itemize}
+HFSS is therefore consistent with the reference within the accuracy that its convergence setting allows, but no
+better; on the crossing it sits at the edge of that accuracy. Read on its \SI{10}{MHz} grid, our own aluminium curves
+would show a crossing at \SI{19.90}{GHz} and a minimum at \SI{20.00}{GHz}.
+
+\begin{table}[t]
+  \centering\small
+  \caption{The combiner: HFSS against our solvers. Uncertainties in parentheses apply to the last digits: for HFSS, the
+    shift that its tolerance $\Delta S = 0.005$ allows on one entry (plus $\pm\SI{5}{MHz}$ of grid reading); for the
+    first-order 3D graded results, our discretisation bound (which failed to contain the reference for the PEC
+    crossing, check~12.15); for the 2D reference, its convergence uncertainty. The second-order 3D results (check~20)
+    are given without a bound; their distance to the reference is their error. The uniform-mesh 3D run was made with PEC walls only.}
+  \label{tab:cb-compare}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{llccc}
+    \toprule
+    walls & solution & $f_\times$ [\si{GHz}] & level [\si{dB}] & $f_{\min\abs{S_{11}}}$ [\si{GHz}]\\
+    \midrule
+    PEC & 3D uniform, $h = \SI{0.4}{mm}$ & 19.9292 & $-3.0556$ & --\\
+        & 3D graded, $h = \SI{0.4}{mm}$ & 19.8981(99) & $-3.0536$ & 20.0096(93)\\
+        & 3D order 2, $h = \SI{0.4}{mm}$ & 19.885642 & $-3.052520$ & 20.008038\\
+        & 2D reference & 19.8857413(3) & $-3.052522$ & 20.008141\\
+    \midrule
+    aluminium & HFSS tutorial & 19.94(5) & $-3.09(6)$ & 20.04(4)\\
+        & 3D graded (PEC + shift) & 19.8957(100) & $-3.0893(14)$ & 20.0074(93)\\
+        & 3D order 2, $h = \SI{0.4}{mm}$ & 19.883280 & $-3.08857$ & 20.005955\\
+        & 2D reference & 19.883326 & $-3.088538$ & 20.005917\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{The coincidence}
+
+Now look again at the first 3D result. On the finest uniform mesh our crossing (PEC walls) was \SI{19.929}{GHz}; HFSS
+reports \SI{19.94}{GHz}. The difference, \SI{11}{MHz}, is $5\times10^{-4}$ of the frequency, and the aluminium shift of
+\SI{-2.4}{MHz} would hardly change it. At that point the comparison looked like a success.
+
+The reference shows that both were wrong in the same direction: our uniform result by \SI{+43.5}{MHz} and HFSS by
+\SI{+56.7}{MHz}. Their agreement was an accident of two errors of similar size and sign. The sign is not surprising for
+our solver: low-order elements on meshes that under-resolve the corner singularity approach the answer from above here,
+as all our refinement sequences do. Whether HFSS errs for the same reason we cannot tell, since we cannot see its mesh;
+it would be plausible, since the singular corners are the same for every solver. What we can say is that agreement
+between two solvers is not a verification when neither is converged: errors that come from the same physics tend to
+have the same sign. The only way to know was an independent solution, converged far beyond both.
+
+\subsection{What \enquote{match HFSS closely} means in practice}
+
+The rule the user set for this project is to match HFSS closely whenever a comparison is possible. This case shows
+what the rule must mean, and what it must not mean. It means, first, \emph{replicating the model exactly}: the
+geometry from the vertex table, the aluminium conductivity of the HFSS library on the floor and side walls, the
+perfect-E symmetry plane, single-mode TE$_{10}$ waveports with the tutorial's numbering and integration lines, and the
+same \SI{10}{MHz} grid; any difference in the model makes the comparison meaningless. It means, second,
+\emph{converging our own answer well beyond HFSS's tolerance}: our first-order graded 3D bound is about \SI{10}{MHz},
+the second-order 3D error \SI{0.1}{MHz}, and the 2D reference is converged to \SI{0.3}{kHz}, against \SI{51}{MHz} for
+HFSS. And it means \emph{stating both uncertainties next to the
+difference}, so that a reader can see whether the difference is significant. It never means adjusting our model,
+our mesh or our tolerance until the HFSS number comes out: in this case that would have meant stopping at the uniform
+mesh, which agreed with HFSS to \SI{11}{MHz} and was \SI{43}{MHz} wrong. Matching HFSS more closely than its own
+tolerance is not a virtue.
+
+\subsection{What still fails}
+
+Three sub-checks of check~12 and one clause of check~20 fail, and they stay in \code{RESULTS.md} as failures.
+
+\emph{12.11, the dark arm.} The largest field in the straight section of arm 3 is \SI{0.66}{\%} of the peak, against
+the tutorial's \enquote{below \SI{0.6}{\%}}. The models differ (PEC walls and our mesh against aluminium and HFSS's
+adapted mesh), the quantity is the residue of a near cancellation, and the tutorial does not state where it was read.
+A like-for-like comparison would use the aluminium model and a precisely defined measurement location.
+
+\emph{12.15, the error bar.} Our reported discretisation bound for the 3D crossing, \SI{9.9}{MHz} (twice the last change,
+since the graded sequence is not asymptotic), does not contain the reference, which is \SI{12.4}{MHz} away. Bounds
+derived from a non-asymptotic sequence underestimate; with the 2D reference available, the honest error of the 3D
+crossing is the distance to it.
+
+\emph{12.19, the order.} The target was an order of at least $1.5$ for the crossing error between the two finest
+graded meshes; the observed order is $0.97$. In hindsight the target was not achievable with this grading:
+\cref{sec:cb-conv} showed that a refinement zone whose size scales with $h$ only lowers the constant of the
+$\Order(h^{4/3})$ corner error, and mesh-to-mesh noise of a few megahertz, amplified by the flat crossing, then hides
+even that rate. The fix this section originally proposed as the next step has since been done (check~20): second-order
+Nédélec elements, whose smooth-region error in $\Mat S$ is $\Order(h^4)$, on meshes with the power-law grading
+\eqref{eq:cb-grading} of fixed radius, so that the corner error decreases as fast as the rest. The crossing error falls
+from \SI{12.4}{MHz} to \SI{0.1}{MHz} at a similar number of unknowns, at an observed order of $3.2$. Check~12.19 itself
+stays failed: it is a statement about the first-order meshes, and those have not changed.
+
+\emph{20.1, monotone convergence.} The second-order sequence meets the \SI{2}{MHz} target twenty times over but is not
+monotone: its last two errors, \SI{-0.04}{} and \SI{-0.10}{MHz}, change sign with respect to the first two, because the
+single element layer in $z$ contributes an error of a few hundred kilohertz of its own (\cref{sec:cb-conv}). Two layers
+down to $h = \SI{0.4}{mm}$ would need about a million unknowns, beyond the memory cap.
+
+\begin{insummary}
+HFSS's tolerance $\Delta S = 0.005$ allows its crossing to move by about \SI{51}{MHz} and its $\abs{S_{11}}$ minimum by
+\SI{44}{MHz}. Against the 2D reference, HFSS is \SI{57}{MHz} high on the crossing (about one tolerance), \SI{34}{MHz}
+on the minimum, and \SI{0.0015}{dB} on the level; our first-order graded 3D is \SI{12}{MHz} high. The early \SI{11}{MHz} agreement
+was a coincidence of two errors of the same sign. Matching HFSS means replicating its model, converging beyond its
+tolerance and stating both uncertainties, never tuning. Second-order elements with a power-law corner grading bring
+the 3D crossing within \SI{0.1}{MHz} of the reference (check~20); three sub-checks of the first-order study and the
+monotonicity clause of check~20 stay failed.
+\end{insummary}
+
+%======================================================================================================================
+\section{Implementation notes}
+\label{sec:cb-code}
+
+\Cref{tab:cb-code} lists where each step of this chapter lives in the code. The 3D solver, port modes and impedance
+walls are the modules of \cref{ch:ports,ch:fem3d}; the two modules below add only the device and the 2D reference.
+Neither reuses code from other projects.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Modules and checks of the combiner case.}
+  \label{tab:cb-code}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.36\linewidth}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    item & role\\
+    \midrule
+    \code{combiner.outline}, \code{HALF\_OUTLINE\_MIL} & the 24-vertex half outline in mils, mirrored to 44 vertices, in metres\\
+    \code{combiner.make\_mesh} & Gmsh prism mesh of the half height; optional corner grading (\code{GRADE}: $h/4$ within $h$ of the \ang{270} corners) and structured layers\\
+    \code{combiner.make\_ports}, \code{make\_problem} & four TE$_{10}$ waveports with integration lines $z = 0\to\SI{85}{mil}$; PEC or aluminium walls (\code{ImpedanceWall}), PEC lid\\
+    \code{combiner.sweep}, \code{quantities}, \code{refine\_quantities} & frequency sweep; complex cubic spline of $\Mat S$, crossing by Brent's method, minimum of $\abs{S_{11}}$; extra direct solves at the estimates\\
+    \code{combiner.hfss\_tolerance} & conversion of $\Delta S$ into frequency shifts of the crossing and the minimum\\
+    \code{combiner.drive}, \code{output\_powers}, \code{face\_field} & superposition of the port solutions and the field on the lid\\
+    \code{hplane2d.HPlane} & 2D Helmholtz problem on a polygon, Lagrange P$p$ elements, modal (DtN) ports with $M$ modes, PEC or Leontovich walls\\
+    \code{hplane2d.mesh\_polygon}, \code{grading\_corners} & algebraically graded Gmsh triangle meshes, $s = h(r/R)^\mu$ per corner\\
+    \code{hplane2d.floor\_wavenumber}, \code{transverse\_modes} & the floor equation \eqref{eq:cb-floor} and the Robin port modes\\
+    \code{hplane2d.iris\_mode\_matching} & the independent mode-matching solution of the thick iris\\
+    \code{combiner.GRADE\_P2} & power-law corner grading $s = h(r/R)^\mu$ with fixed $R = \SI{1.5}{mm}$ for second-order
+      elements, one structured layer in $z$\\
+    checks 11, 12, 13, 17, 20 & unitarity; 3D convergence, hybrid behaviour and HFSS; aluminium walls; 2D reference;
+      second-order 3D convergence\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Two details matter for reproducing the numbers. The crossing and the minimum are not read on the frequency grid but
+found on a complex cubic spline of $\Mat S$ through the solved frequencies, followed by two rounds of direct solves at
+the estimates; on the \SI{0.566}{mm} mesh this procedure, started from 10 frequencies, reproduces the result of the full
+91-point sweep to \SI{1}{Hz} for the crossing and \SI{180}{Hz} for the minimum (check~12.12). And the finest 3D level
+runs at the edge of the memory cap (\SI{4.5}{GB} peak for \num{456573} edges), which is why the aluminium model, with its
+extra wall unknowns, stops one level earlier.
+
+\begin{insummary}
+\code{sifem.combiner} builds and solves the 3D device; \code{sifem.hplane2d} is the independent 2D reference with
+high-order elements, graded meshes and exact multimode ports. Crossings and minima come from splines of $\Mat S$
+refined by direct solves.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item An ideal quadrature hybrid splits each input equally with the coupled path a quarter period behind; a
+    quarter-period drive sends all the power to one output, $P_1 = 1 + \sin\varphi$ watts for \SI{1}{W} per input.
+  \item The combiner is a WR42 H-plane junction; only TE$_{10}$ travels, so single-mode ports suffice, and the mid-height
+    plane is a PEC wall (a PMC lid would leave nothing propagating).
+  \item Port numbering and integration lines fix the phases of $\Mat S$; the reflection minimum, present only at the left
+    end, exposed a swapped numbering.
+  \item The quadrature phase is $+\ang{90}$ with $\ee^{+\jj\omega t}$, by the even--odd argument ($S_{14}/S_{12} =
+    -\jj\tan\Delta$); computed $+\ang{89.8}$. Unitarity cannot test this sign; the phase can.
+  \item At \ang{270} corners $E_z\sim r^{2/3}$ and $\Hv\sim r^{-1/3}$; on uniform meshes $\Mat S$ converges as $h^{4/3}$
+    for any degree, and Richardson bounds from non-asymptotic data are unreliable.
+  \item The field of this device is exactly $E_z(x,y)\zh$; a P3 solution on algebraically graded meshes with multimode
+    ports gives the crossing at \SI{19.8857413}{GHz} $\pm$ \SI{0.3}{kHz} (PEC) and \SI{19.8833256}{GHz} (aluminium).
+  \item Aluminium walls cost \SI{0.036}{dB} at the crossing and move it by \SI{-2.42}{MHz}; 3D and 2D agree on both shifts.
+  \item Second-order Nédélec elements with a power-law grading of fixed radius restore fast convergence in 3D: the
+    crossing is within \SI{0.1}{MHz} of the reference at order $3.2$, against \SI{12.4}{MHz} at first order.
+  \item HFSS's tolerance $\Delta S = 0.005$ means about $\pm\SI{51}{MHz}$ on the crossing; HFSS is \SI{57}{MHz} high, our
+    first-order graded 3D \SI{12}{MHz}, our second-order 3D \SI{0.1}{MHz}. Two unconverged solvers can agree by coincidence; only a converged independent reference
+    settles who is right.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+The short-slot hybrid and the even--odd argument behind its quarter-period phase are due to \textcite{Riblet1952};
+\textcite[ch.~7]{Pozar2012} treats quadrature hybrids and directional couplers with their scattering matrices, and
+\textcite{Collin2001} the even--odd analysis of symmetric four-ports and the theory of waveguide junctions.
+\textcite{Marcuvitz1951}, the classic \emph{Waveguide Handbook}, tabulates equivalent circuits of H-plane steps, irises
+and junctions, many obtained from exactly the kind of two-dimensional reduction used in \cref{sec:cb-2d}. The edge
+condition is in \textcite{Meixner1972}; the regularity of elliptic problems at corners, which gives the exponents
+$\pi/\alpha$ and the function spaces behind the convergence rates, in \textcite{Grisvard1985}; and the design of graded
+meshes that restore the optimal rate in \textcite{BabuskaKelloggPitkaranta1979}. \textcite{Schwab1998} develops $hp$
+finite elements, which achieve exponential convergence for such corner singularities. The HFSS model replicated here is
+that of the tutorial \parencite{AnsysCombiner2025}; \textcite{Jin2014} describes the vector finite element method with
+waveports on which such commercial solvers are built.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[Partial combining]
+  With the ideal hybrid \eqref{eq:cb-ideal} and \SI{1}{W} into each input, which phase offsets $\varphi$ deliver
+  \SI{1.5}{W} to port 1? Where does the other \SI{0.5}{W} go? Show that the result does not depend on the common phase
+  $\phi_0$.
+  \answer{$\sin\varphi = 0.5$: $\varphi = \ang{30}$ or \ang{150}; \SI{0.5}{W} to the load on port 3. $\phi_0$ multiplies
+    both $b_1$ and $b_3$ by a unit factor.}
+\end{exercise}
+
+\begin{exercise}[A 10\,dB coupler]
+  Using $S_{12} = \ee^{-\jj\bar\theta}\cos\Delta$ and $S_{32} = -\jj\ee^{-\jj\bar\theta}\sin\Delta$, find the even--odd
+  phase drift $\theta_e - \theta_o$ for a coupler that sends \SI{10}{\%} of the power to the coupled port. Is the
+  coupled wave still a quarter period behind?
+  \answer{$\sin^2\Delta = 0.1$, $\Delta = \ang{18.4}$, $\theta_e - \theta_o = \ang{36.9}$; yes, the factor $-\jj$ does not
+    depend on $\Delta$.}
+\end{exercise}
+
+\begin{exercise}[Corner exponents]
+  Compute $\lambda = \pi/\alpha$ and the uniform-mesh rate $h^{2\lambda}$ of $\Mat S$ for the \ang{235} bend corner of
+  the combiner and for the edge of an infinitely thin septum ($\alpha = 2\pi$). How does the magnetic field behave at the
+  thin edge?
+  \answer{$\lambda = 0.766$, $h^{1.53}$; $\lambda = \tfrac12$, $h^1$, and $\abs{\Hv}\sim r^{-1/2}$, the strongest
+    singularity of a 2D edge.}
+\end{exercise}
+
+\begin{exercise}[What tolerance would resolve the walls?]
+  Using the slope $\abs{g'} = 0.00976$ per \SI{100}{MHz}, which tolerance $\Delta S$ would make the crossing uncertain by
+  less than the aluminium shift of \SI{2.4}{MHz}? What is the corresponding change in $\abs{S_{12}}$ in dB?
+  \answer{$\Delta S < 2.3\times10^{-4}$; about \SI{0.003}{dB}.}
+\end{exercise}
+
+\begin{exercise}[Superposition by hand]
+  On the finest 3D mesh at \SI{20}{GHz}, $\abs{S_{12}} = 0.6986$, $\abs{S_{14}} = 0.7084$ and $\arg S_{12} - \arg S_{14} =
+  \ang{89.75}$. With $a_2 = 1$ and $a_4 = \jj$, compute $P_1 = \abs{S_{12} + \jj S_{14}}^2$ and compare with
+  \cref{tab:cb-superposition}.
+  \hint{$\abs{u + v}^2 = \abs u^2 + \abs v^2 + 2\abs u\abs v\cos(\arg u - \arg v)$, and $\arg(\jj S_{14}) = \arg S_{14} +
+    \ang{90}$.}
+  \answer{$0.4880 + 0.5018 + 2\times0.6986\times0.7084\times\cos\ang{0.25} = 1.9796$~W, against \SI{1.9797}{W} from the unrounded matrix.}
+\end{exercise}
+
+\begin{exercise}[The wall shift for copper]
+  Repeat the estimate $\Delta f\approx-\alpha_c\beta c_0/(2\pi k_0)$ for copper walls ($\sigma = \SI{5.8e7}{S/m}$,
+  $\alpha_c = \SI{0.0446}{Np/m}$ at \SI{20}{GHz}). Scaling the computed aluminium shift by the same ratio, what would you
+  expect the copper combiner's crossing shift and loss deficit to be?
+  \answer{$\Delta f\approx\SI{-1.51}{MHz}$; ratio $\sqrt{3.8/5.8} = 0.81$, so about \SI{-1.96}{MHz} and \SI{0.029}{dB}.}
+\end{exercise}

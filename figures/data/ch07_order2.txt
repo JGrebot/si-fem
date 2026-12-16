@@ -1,0 +1,5 @@
+order 1 (check 6): error vs h slope 2.45, vs LU entries -0.48
+order 2 (check 18, 4 finest): error vs h slope 2.08, all 5: 3.20
+order 2 vs LU entries (all 5): -0.68
+Kuhn orders: [3.292957962471398, 4.295898698649474]
+cost at equal accuracy: order 2 h=2.0 mm LU 9.57e+05 err 3.49e-03 vs order 1 h=0.5 mm LU 3.75e+07 err 1.31e-02: ratio 0.0255

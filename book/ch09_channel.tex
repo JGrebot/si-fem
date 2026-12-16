@@ -1,0 +1,1681 @@
+% Chapter 9: a microstrip channel, from the field solvers to the eye diagram (examples/si_dashboard.py; checks 9, 10,
+% 14, 15, 21). Numbers: out/si_dashboard.json, RESULTS.md, out/check_09.json, out/check_10.json and the chapter
+% scripts book/scripts/ch09_rlgc.py, ch09_check09.py (laptop, read files only) and ch09_channel.py (desktop, repeats
+% the dashboard's static solves); their printouts are figures/data/ch09_*_numbers.txt.
+\chapter{A microstrip channel: from field solvers to the eye diagram}
+\label{ch:channel}
+
+A serial link sends sixteen or thirty-two billion bits per second over a copper trace twenty centimetres long. At
+the receiver, a comparator decides, once per bit, whether the voltage is above or below a threshold. Whether it
+decides correctly depends on everything between the two chips: the width of the trace, the glass-epoxy under it, the
+copper's skin effect, a short narrow section where the trace squeezes between two vias, and the neighbouring trace
+running alongside. This chapter answers the question that the whole book has been preparing: \emph{given the
+geometry and the materials of a board, what will the receiver see, and which numbers tell the designer whether the
+link works?}
+
+We answer it with the solvers of the previous chapters, end to end, on one concrete channel
+(\cref{fig:cn-channel}): an FR-4 microstrip of \SI{50}{\ohm}, \SI{20}{cm} long, with a \SI{6}{mm} neck-down to
+\SI{60}{\ohm} after \SI{5}{cm}, and a second trace beside it for the crosstalk. The static solver of
+\cref{ch:fem-static} finds the width that gives \SI{50}{\ohm} and delivers $C$ and $G$; the eddy-current solver of
+\cref{ch:skin} delivers $R(f)$ and $L(f)$; the causal dielectric model of \cref{ch:tlines} makes the table valid at
+every frequency; the line model of \cref{ch:tlines} turns the table into S-matrices; and the three-dimensional
+finite elements of \cref{ch:fem3d} check that the line model is right, and show where it stops being right. From the
+S-matrix we then compute the figures that a signal-integrity engineer actually looks at: insertion and return loss
+against a budget, the time-domain reflectometry (TDR) profile, the pulse response and its cursors, the eye diagram,
+the crosstalk, and the mixed-mode S-parameters of a differential pair.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm, blk/.style={draw, thick, rounded corners=1pt, minimum height=8mm, align=center,
+      font=\scriptsize, fill=white}, sol/.style={draw, rounded corners=2pt, fill=sblue!8, align=center, font=\scriptsize,
+      minimum height=9mm}, ar/.style={-{Stealth[length=1.6mm]}, thick}]
+    % the chain
+    \node[blk, minimum width=12mm] (tx) at (0,0) {Tx\\ \SI{50}{\ohm}};
+    \node[blk, minimum width=26mm, fill=substrate] (l1) at (2.5,0) {line \SI{5}{cm}\\ \SI{50}{\ohm}};
+    \node[blk, minimum width=14mm, fill=sorange!20] (nk) at (4.75,0) {neck-down\\ \SI{6}{mm}, \SI{60}{\ohm}};
+    \node[blk, minimum width=36mm, fill=substrate] (l2) at (7.8,0) {line \SI{14.4}{cm}\\ \SI{50}{\ohm}};
+    \node[blk, minimum width=12mm] (rx) at (10.6,0) {Rx\\ \SI{50}{\ohm}};
+    \draw[thick] (tx) -- (l1) -- (nk) -- (l2) -- (rx);
+    \draw[densely dashed, sgray] (1.2,0.62) rectangle (2.25,-0.62);
+    % solvers
+    \node[sol, minimum width=24mm] (st) at (0.6,-2.1) {\code{rlgc\_static}\\ $C$, $C_0$, $G$ (Ch.~4)};
+    \node[sol, minimum width=24mm] (ed) at (3.4,-2.1) {\code{eddy}\\ $R(f)$, $L(f)$ (Ch.~5)};
+    \node[sol, minimum width=24mm] (ds) at (6.2,-2.1) {Djordjevic--Sarkar\\ $\varepsilon_c(f)$ (Ch.~2)};
+    \node[sol, minimum width=24mm] (tl) at (9.0,-2.1) {\code{tline}\\ S-matrices, cascade};
+    \draw[ar] (st.north) -- (1.6,-0.45);
+    \draw[ar] (ed.north) -- (3.2,-0.45);
+    \draw[ar] (ds.north) -- (6.5,-0.45);
+    \draw[ar] (tl.north) -- (9.0,-0.45);
+    \node[sol, minimum width=104mm, fill=sgreen!10] (cm) at (5.3,-3.6)
+      {\code{channel}, \code{si\_metrics}: insertion and return loss, TDR, pulse response, eye diagram, crosstalk,
+      mixed-mode S};
+    \draw[ar] (tl.south) -- (9.0,-3.15);
+    \node[sol, minimum width=22mm, fill=sred!8] (f3) at (5.2,1.5) {\code{fem3d}: first \SI{2}{cm} in 3D, check 9 (Ch.~7)};
+    \draw[ar, sred] (f3.west) -- (1.72,1.5) -- (1.72,0.62);
+  \end{tikzpicture}
+  \caption{The channel of this chapter and the solver behind each piece. A transmitter (Tx) with a \SI{50}{\ohm}
+    source drives a \SI{20}{cm} FR-4 microstrip with a \SI{60}{\ohm} neck-down; the receiver (Rx) is a
+    \SI{50}{\ohm} load. The line parameters come from the static and eddy-current solvers and the causal dielectric
+    model; \code{tline} turns them into S-matrices; \code{channel} and \code{si\_metrics} compute what the designer
+    looks at. The three-dimensional solver checks the line model on a \SI{2}{cm} piece (dashed).}
+  \label{fig:cn-channel}
+\end{figure}
+
+The chapter is long because it puts every earlier piece to work, but each section is short and self-contained. We
+first build the line: its width (\cref{sec:cn-width}), then its RLGC table (\cref{sec:cn-rlgc}). We then compare the
+line model with the three-dimensional solver (\cref{sec:cn-3d}), which needs a careful word about impedance
+definitions (\cref{sec:cn-imp}) and leads to a passivity test based on an exact energy identity
+(\cref{sec:cn-passivity}). The second half is about the design figures, one section each: loss
+(\cref{sec:cn-loss}), TDR (\cref{sec:cn-tdr}), pulse response (\cref{sec:cn-pulse}), eye diagram
+(\cref{sec:cn-eye}), crosstalk (\cref{sec:cn-xtalk}) and mixed-mode S-parameters (\cref{sec:cn-mixed}). The chapter
+ends with the map of the code (\cref{sec:cn-code}) and the verification (\cref{sec:cn-verification}).
+\Cref{app:verification} then summarises the verification of the whole book.
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  w,\ h,\ t,\ \ell & strip width, substrate thickness, copper thickness, line length\\
+  R, L, G, C & resistance, inductance, conductance, capacitance per unit length; $C_0$ without the dielectric\\
+  \varepsilon_c(f),\ \epseff & complex substrate permittivity (Djordjevic--Sarkar), effective permittivity\\
+  Z_0,\ Z_c & characteristic impedance (static, lossless) and of the lossy line, $\sqrt{Z/Y}$\\
+  Z_{\mathrm{ref}} & reference impedance of the S-parameters, here \SI{50}{\ohm}\\
+  Z_{pi},\ Z_{pv} & power--current and power--voltage impedance of a port mode\\
+  \sigma_{\max}(\Mat S) & largest singular value of an S-matrix\\
+  \rho(t),\ Z_{\mathrm{tdr}}(t) & reflected voltage per volt of incident step, TDR impedance\\
+  t_r,\ \sigma & rise time of an edge (20--80\,\% or 10--90\,\%), standard deviation of the Gaussian edge\\
+  \mathrm{UI},\ p(t),\ c_i & unit interval (one bit), pulse response, cursors $c_i = p(t_0 + i\,\mathrm{UI})$\\
+  k_L,\ k_C & inductive and capacitive coupling coefficients $L_{12}/L_{11}$, $-C_{12}/C_{11}$\\
+  T_D,\ T_e,\ T_o & delay of a line, of its even mode and of its odd mode\\
+  S_{dd},\ S_{cd} & differential and common-from-differential mixed-mode S-parameters\\
+\end{notation}
+
+%======================================================================================================================
+\section{The line: a \texorpdfstring{\SI{50}{\ohm}}{50 ohm} microstrip on FR-4}
+\label{sec:cn-width}
+
+\subsection{The cross-section}
+
+The channel is built on the laminate used throughout the book: a substrate of thickness $h = \SI{0.5}{mm}$ with
+relative permittivity $\epsr = 4.4$ and loss tangent $\tand = 0.02$, both given at \SI{1}{GHz}, as a laminate
+datasheet would give them. The strip and the ground plane are copper, $\sigma = \SI{5.8e7}{S/m}$, of thickness
+$t = \SI{35}{\micro m}$ (one ounce of copper per square foot, the usual board foil). Above the strip is air
+(\cref{fig:cn-section}). Unlike the zero-thickness strips of \cref{ch:static,ch:fem-static}, the strip now has its
+real thickness, because the same cross-section must serve the eddy-current solver, which needs the inside of the
+conductors.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.25]
+    \fill[substrate] (-3.2,0) rectangle (3.2,1);
+    \fill[conductor] (-3.2,-0.12) rectangle (3.2,0);
+    \fill[conductor] (-0.46,1) rectangle (0.46,1.12);
+    \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (-0.46,1.42) -- node[above, font=\scriptsize]
+      {$w = \SI{0.918}{mm}$ (\SI{50}{\ohm}), \SI{0.656}{mm} (\SI{60}{\ohm})} (0.46,1.42);
+    \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (-2.6,0) -- node[left, font=\scriptsize] {$h = \SI{0.5}{mm}$} (-2.6,1);
+    \draw[thin] (0.5,1.06) -- (1.25,1.3) node[right, font=\scriptsize] {copper, $t = \SI{35}{\micro m}$};
+    \draw[thin] (2.2,-0.06) -- (2.5,-0.4) node[right, font=\scriptsize] {copper ground, \SI{35}{\micro m}};
+    \node[font=\scriptsize, align=center] at (1.7,0.5) {FR-4: $\epsr = 4.4$, $\tand = 0.02$ at \SI{1}{GHz}};
+    \node[font=\scriptsize] at (-2.6,1.6) {air};
+  \end{tikzpicture}
+  \caption{Cross-section of the channel's microstrip (not to scale: the copper is drawn thicker). The width is the
+    one for which the static solver gives $Z_0 = \SI{50}{\ohm}$; the neck-down has the width for \SI{60}{\ohm}.}
+  \label{fig:cn-section}
+\end{figure}
+
+\subsection{Finding the width that gives \texorpdfstring{\SI{50}{\ohm}}{50 ohm}}
+
+A designer does not choose the width; the impedance target chooses it. Every chip, connector and cable in the link
+is built for \SI{50}{\ohm} (or \SI{100}{\ohm} differential), and a trace of any other impedance reflects part of each
+edge. So the first job is the inverse problem: find $w$ such that $Z_0(w) = \SI{50}{\ohm}$.
+
+The static solver of \cref{ch:fem-static} computes $Z_0$ for a given width: it solves the Laplace problem twice,
+with and without the substrate, and returns $C$ and $C_0$, from which
+\[
+  Z_0 = \frac{1}{c_0\sqrt{C\,C_0}} ,
+\]
+the formula of \cref{ch:static} (with $L = \mu_0\varepsilon_0/C_0$, so that $\sqrt{L/C} = 1/(c_0\sqrt{CC_0})$). The
+function $Z_0(w)$ decreases smoothly with $w$: a wider strip has more capacitance and less inductance. For such a
+function the secant method is the natural choice. Starting from two guesses $w_0$, $w_1$ with values $Z_0(w_0)$,
+$Z_0(w_1)$, it draws the straight line through the two points and takes its crossing with the target as the next
+guess,
+\[
+  w_{k+1} = w_k - \bigl(Z_0(w_k) - 50\bigr)\,\frac{w_k - w_{k-1}}{Z_0(w_k) - Z_0(w_{k-1})} ,
+\]
+and stops when $\abs{Z_0 - 50} < \SI{5}{m\ohm}$. Each step costs one static solve (a few seconds), and the method
+converges superlinearly, so three or four solves suffice from guesses \SI{0.85}{mm} and \SI{0.95}{mm}.
+
+\begin{example}[The \SI{50}{\ohm} and \SI{60}{\ohm} widths]\label{ex:cn-width}
+  The secant iteration on the thick strip (graded mesh, grounded box $60h\times60h$; the box changes $Z_0$ by well under
+  $0.1\,\%$, \cref{ch:fem-static}) ends at $w = \SI{0.918}{mm}$, where $Z_0 = \SI{50.001}{\ohm}$ and $\epseff = C/C_0 =
+  3.258$. The solve gives $C = \SI{120.4}{pF/m}$ and $C_0 = \SI{36.96}{pF/m}$, hence the external inductance
+  $L = \mu_0\varepsilon_0/C_0 = \SI{301.0}{nH/m}$, and, with the complex permittivity, $G = \SI{13.40}{mS/m}$ at
+  \SI{1}{GHz}. The same iteration for \SI{60}{\ohm} gives the neck-down width $w = \SI{0.656}{mm}$ ($\epseff = 3.157$).
+  For comparison, the zero-thickness strip of \cref{ch:static} needed $w/h = 1.91$, that is \SI{0.955}{mm}: the
+  \SI{35}{\micro m} of copper add capacitance through the strip's side walls, and the \SI{50}{\ohm} strip is
+  \SI{4}{\%} narrower.
+\end{example}
+
+Two filling factors appear in these numbers, and it is worth keeping them apart. The \emph{geometric} one,
+$(\epseff - 1)/(\epsr - 1) = 0.664$, says how far $\epseff$ lies between air and the substrate. The \emph{electric
+energy} fraction stored in the substrate, $q = \epsr(C - C_0)/((\epsr - 1)C) = 0.897$, is larger, because the field in
+the dielectric stores $\epsr$ times more energy per unit volume. The second one sets the dielectric loss:
+$G = \omega Cq\tand$ (\cref{ch:static}). With $\omega C\tand = \SI{15.13}{mS/m}$ at \SI{1}{GHz}, $q = 0.897$ predicts
+$\SI{13.57}{mS/m}$, close to the \SI{13.40}{mS/m} of the complex solve; we come back to the difference in the next
+section.
+
+\begin{insummary}
+The impedance target fixes the width. A secant iteration on the static solver gives $w = \SI{0.918}{mm}$ for
+\SI{50}{\ohm} ($\epseff = 3.258$, $C = \SI{120.4}{pF/m}$, $L = \SI{301.0}{nH/m}$) and \SI{0.656}{mm} for the
+\SI{60}{\ohm} neck-down, in four static solves each.
+\end{insummary}
+
+%======================================================================================================================
+\section{The RLGC table}
+\label{sec:cn-rlgc}
+
+\subsection{What each solver contributes}
+
+The line model of \cref{ch:tlines} needs the four parameters at every frequency of interest, from DC (an eye diagram
+contains long runs of identical bits, whose spectrum reaches down to very low frequencies) to well above the Nyquist
+frequency. Each parameter comes from the solver that knows its physics.
+
+$C$ and $G$ come from the electric field in the dielectric. The static solver gives them at the reference frequency
+\SI{1}{GHz}, where the datasheet values $\epsr = 4.4$, $\tand = 0.02$ hold. At other frequencies the substrate
+permittivity changes, as we discuss below.
+
+$R$ and $L$ come from the magnetic field and the currents in the conductors. The eddy-current solver of
+\cref{ch:skin} solves the two-dimensional diffusion equation in the strip and in a finite copper ground plane
+(\SI{25}{mm} wide, inside a box of \SI{50}{mm}), with $+\SI{1}{A}$ on the strip and $-\SI{1}{A}$ on the ground, at 44
+frequencies from DC to \SI{25}{GHz}. The mesh is the one of check 4, graded towards the copper surfaces down to a
+quarter of the skin depth at \SI{20}{GHz} (\num{96690} nodes). It returns $R(f)$ from the Joule loss, strip and ground
+together, including the crowding of the current at the strip edges, and $L(f)$ from the magnetic energy, external
+and internal together.
+
+\Cref{fig:cn-rlgc} shows the table. At DC the resistance is $R = \SI{0.556}{\ohm/m}$, the sum of the DC resistances of
+the strip and of the ground plane, and the inductance is large, \SI{600}{nH/m}, because at DC the return current
+spreads over the whole \SI{25}{mm} of ground and encloses a large flux. As the frequency rises, the return current
+gathers under the strip (it follows the path of least inductance), and from about \SI{1}{MHz} the current in both
+conductors is pushed to their surfaces: $R$ grows to \SI{9.39}{\ohm/m} at \SI{1}{GHz}, \SI{29.8}{\ohm/m} at
+\SI{10}{GHz} and \SI{47.4}{\ohm/m} at \SI{25}{GHz}, with a log-log slope of $0.505$ between \SI{5}{GHz} and
+\SI{20}{GHz}: the $\sqrt f$ law of the skin effect. The inductance falls to \SI{301.6}{nH/m} at \SI{25}{GHz}, and its
+high-frequency limit (the table value minus the internal part, which equals $R/\omega$ in the skin regime) is
+\SI{301.3}{nH/m}, within $0.1\,\%$ of the static external inductance \SI{301.0}{nH/m}: the two solvers, which share no
+code, agree on the external field.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 2, horizontal sep=17mm, vertical sep=15mm},
+        width=0.47\linewidth, height=0.33\linewidth, xmode=log, grid=major, xmin=1e-6, xmax=25,
+        xtick={1e-6,1e-4,1e-2,1}, xticklabels={\SI{1}{kHz},\SI{100}{kHz},\SI{10}{MHz},\SI{1}{GHz}},
+        legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[ymode=log, ylabel={$R$ [\si{\ohm/m}]}, ymin=0.3, ymax=100, title={\footnotesize (a) resistance},
+          legend pos=north west]
+        \addplot[sred, thick] table[x=f, y=R] {../figures/data/ch09_rlgc.dat};
+        \addlegendentry{eddy-current solver}
+        \addplot[sgray, dashed, domain=1:25] {9.388*sqrt(x)};
+        \addlegendentry{$\propto\sqrt f$}
+      \nextgroupplot[ylabel={$L$ [\si{nH/m}]}, ymin=280, ymax=620, title={\footnotesize (b) inductance},
+          legend pos=north east]
+        \addplot[sred, thick] table[x=f, y=L] {../figures/data/ch09_rlgc.dat};
+        \addlegendentry{eddy-current solver}
+        \addplot[sgray, dashed] coordinates {(1e-6,301.03) (25,301.03)};
+        \addlegendentry{static external $L$}
+      \nextgroupplot[ylabel={$C$ [\si{pF/m}]}, ymin=114, ymax=140, xlabel={frequency},
+          title={\footnotesize (c) capacitance}, legend pos=north east]
+        \addplot[sblue, thick] table[x=f, y=C] {../figures/data/ch09_rlgc.dat};
+        \addlegendentry{Djordjevic--Sarkar}
+        \addplot[sgray, dashed] coordinates {(1e-6,120.41) (25,120.41)};
+        \addlegendentry{static, \SI{1}{GHz}}
+      \nextgroupplot[ymode=log, ylabel={$G$ [\si{mS/m}]}, ymin=1e-5, ymax=1e3, xlabel={frequency},
+          title={\footnotesize (d) conductance}, legend pos=north west]
+        \addplot[sblue, thick] table[x=f, y=G] {../figures/data/ch09_rlgc.dat};
+        \addlegendentry{Djordjevic--Sarkar}
+        \addplot[sgray, dashed] table[x=f, y=Gc] {../figures/data/ch09_rlgc.dat};
+        \addlegendentry{constant $\tand$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{RLGC table of the \SI{50}{\ohm} microstrip of \cref{fig:cn-section}. (a), (b): $R(f)$ and $L(f)$ from the
+    eddy-current solver (strip and \SI{25}{mm} copper ground); the dashed line in (a) is $\sqrt f$ through the
+    \SI{1}{GHz} value. (c), (d): $C(f)$ and $G(f)$ of the line model with the causal Djordjevic--Sarkar substrate;
+    dashed: the static $C$ and the constant-$\tand$ conductance $G\propto f$ of the complex static solve. Data:
+    \code{book/scripts/ch09\_rlgc.py}, from the table written by \code{examples/si\_dashboard.py}.}
+  \label{fig:cn-rlgc}
+\end{figure}
+
+Above \SI{25}{GHz}, where the time-domain computations still need values (their grids reach \SI{80}{GHz}, although
+the signal spectrum there is tiny), the table is continued with the skin-effect asymptotics: $R\propto\sqrt f$ and an
+internal reactance equal to the resistance, $\omega L_{\mathrm{int}} = R$. Surface roughness, which adds loss above a
+few gigahertz on real copper, is not modelled (\cref{ch:skin}).
+
+\subsection{A dielectric model valid at every frequency}
+
+The datasheet gives $\epsr$ and $\tand$ at one frequency. The simplest extension keeps both constant; then
+$G = \omega C q\tand$ grows linearly with $f$ while $C$ stays fixed (the dashed line of \cref{fig:cn-rlgc}d).
+\Cref{ch:tlines} showed why this is not acceptable in a time-domain simulation. Causality, the fact that the
+polarisation of the dielectric cannot precede the field that causes it, forces the real and imaginary parts of the
+permittivity to be linked (the Kramers--Kronig relations): a material that absorbs must have a permittivity whose real
+part changes with frequency. A constant $\varepsilon'$ with a constant loss tangent violates this. The consequence was
+computed there: the impulse response of a line with constant $\tand$ is, to a good approximation, a Lorentzian
+centred on the delay, symmetric in time, so part of it arrives \emph{before} the wave could have, and a small part
+even before the impulse is sent.
+
+The cure is the Djordjevic--Sarkar model, a continuous distribution of Debye relaxations spread uniformly in
+$\log f$ between \SI{1}{kHz} and \SI{1}{THz}:
+\[
+  \varepsilon_c(\omega) = \varepsilon_\infty + k\log_{10}\frac{\omega_2 + \jj\omega}{\omega_1 + \jj\omega} ,
+\]
+with $k$ and $\varepsilon_\infty$ fitted so that $\varepsilon_c = 4.4(1 - 0.02\,\jj)$ at \SI{1}{GHz}. Each Debye term is
+causal, so the sum is; its imaginary part is almost flat across the band and its real part falls by $k = 0.129$ per
+decade (\cref{ch:tlines} derives all of this). The line model then needs $C(f)$ and $G(f)$ without re-solving the
+Laplace problem at every frequency. It uses the affine interpolation of \cref{ch:tlines}, between the air-filled line
+($C_0$) and the line at the reference permittivity ($C$):
+\begin{equation}
+  G(f) + \jj\omega C(f) = \jj\omega\Bigl[C_0 + (C - C_0)\,\frac{\varepsilon_c(f) - 1}{\epsr - 1}\Bigr] .
+  \label{eq:cn-Yf}
+\end{equation}
+The real part of the bracket gives $C(f)$: \SI{129.9}{pF/m} at \SI{1}{MHz}, \SI{120.4}{pF/m} at \SI{1}{GHz} and
+\SI{116.3}{pF/m} at \SI{20}{GHz} (\cref{fig:cn-rlgc}c). The imaginary part gives $G(f)$, close to linear above a few
+megahertz, with an effective loss tangent $G/(\omega C) = 0.018$ of the line, which is $q\tand$.
+
+There is a small price for the affine interpolation, visible at \SI{1}{GHz}: the model gives $G = \SI{13.57}{mS/m}$,
+while the complex static solve gave \SI{13.40}{mS/m}, $1.3\,\%$ less. The reason is that $C$ is a concave function of
+the substrate permittivity (doubling $\epsr$ does not double $C$, because the air part of the field does not change),
+so the exact loss, which follows the slope $\dd C/\dd\epsr$ at $\epsr = 4.4$, is smaller than the slope of the secant
+from $\epsr = 1$ that \cref{eq:cn-Yf} uses. The loss tangent of FR-4 is itself known only to a few per cent, so we
+accept the difference; a model that matters to better than that would interpolate $C(\epsr)$ with two static solves
+around the reference value.
+
+\begin{insummary}
+$R(f)$ and $L(f)$ come from the eddy-current solver (DC \SI{0.556}{\ohm/m}, then $\sqrt f$, \SI{29.8}{\ohm/m} at
+\SI{10}{GHz}; $L$ from \SI{600}{nH/m} at DC to the static \SI{301}{nH/m}), $C$ and $G$ from the static solver at
+\SI{1}{GHz}, extended to all frequencies by the causal Djordjevic--Sarkar model and the affine filling-factor
+interpolation \eqref{eq:cn-Yf}. The interpolation overestimates $G$ by $1.3\,\%$.
+\end{insummary}
+
+%======================================================================================================================
+\section{The line model against three-dimensional finite elements}
+\label{sec:cn-3d}
+
+\subsection{Why check the line model at all}
+
+Everything downstream rests on the telegrapher equations with the RLGC table. These equations are exact for a
+transverse electromagnetic (TEM) wave, and the microstrip carries only a quasi-TEM wave: \cref{ch:static} showed that
+its field has small longitudinal components, of relative size $\kappa = kh$ with $k$ the wavenumber in the substrate,
+and that the static field is wrong by a relative amount of order $\kappa^2$. On \SI{0.5}{mm} of FR-4, $\kappa^2$
+reaches $0.19$ at \SI{20}{GHz}. A full-wave three-dimensional solve does not make this approximation. Check 9
+therefore computes the S-parameters of a piece of the line with the solver of \cref{ch:fem3d} and compares them with
+the line model. The interesting outcome, as we shall see, is not only the agreement but where the line model stops
+being right.
+
+\subsection{Three descriptions of the same object}
+
+A fair comparison requires that the three models describe exactly the same object, so the object of check 9 is
+simplified in two ways (\cref{fig:cn-box}). The conductors are perfect (PEC), because the three-dimensional solver
+does not mesh the inside of the copper, and the strip has zero thickness; the line models then have $R = 0$. And the
+line is enclosed in a metal box, $a = \SI{5}{mm}$ wide and $b = \SI{2.5}{mm}$ high, because the three-dimensional
+domain must be bounded. The strip, $w = \SI{0.91}{mm}$ wide, gives $Z_0 = \SI{50.1}{\ohm}$ in this box. The
+dielectric has a constant $\tand = 0.02$, the same in all three models. The line is \SI{20}{mm} long and the sweep runs
+from \SI{1}{GHz} to \SI{20}{GHz} in steps of \SI{1}{GHz}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.0]
+    % front view of the box
+    \begin{scope}
+      \fill[substrate] (-2.5,0) rectangle (2.5,0.5);
+      \draw[line width=1.4pt, conductor] (-2.5,0) -- (2.5,0) -- (2.5,2.5) -- (-2.5,2.5) -- cycle;
+      \draw[line width=1.6pt, conductor] (-0.455,0.5) -- (0.455,0.5);
+      \draw[sgray, dash dot] (0,-0.25) -- (0,2.75);
+      \node[font=\scriptsize, sgray, anchor=south] at (0,2.75) {PMC symmetry plane};
+      \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-2.5,-0.45) -- node[below, font=\scriptsize] {$a = \SI{5}{mm}$} (2.5,-0.45);
+      \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (2.8,0) -- node[right, font=\scriptsize] {$b = \SI{2.5}{mm}$} (2.8,2.5);
+      \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-2.2,0) -- node[right, font=\scriptsize] {$h$} (-2.2,0.5);
+      \node[font=\scriptsize, anchor=west] at (0.55,0.75) {$w = \SI{0.91}{mm}$};
+      \node[font=\scriptsize] at (-1.2,1.6) {air};
+      \node[font=\scriptsize] at (1.4,0.25) {$\epsr = 4.4$};
+      \node[font=\scriptsize, align=center] at (0,-1.1) {(a) cross-section};
+    \end{scope}
+    % oblique view
+    \begin{scope}[shift={(6.3,0)}, x={(1cm,0cm)}, y={(0cm,1cm)}, z={(0.55cm,0.4cm)}]
+      \fill[substrate] (0,0,0) -- (2.5,0,0) -- (2.5,0,5) -- (0,0,5) -- cycle;
+      \draw[conductor, thick] (0,0,0) -- (2.5,0,0) -- (2.5,1.25,0) -- (0,1.25,0) -- cycle;
+      \draw[conductor, thick] (2.5,0,0) -- (2.5,0,5) -- (2.5,1.25,5) -- (2.5,1.25,0);
+      \draw[conductor, thick] (0,1.25,0) -- (0,1.25,5) -- (2.5,1.25,5);
+      \draw[sgray, dashed] (0,0,0) -- (0,0,5) -- (2.5,0,5); \draw[sgray, dashed] (0,0,5) -- (0,1.25,5);
+      \draw[line width=1.4pt, conductor] (1.0,0.25,0) -- (1.5,0.25,0) -- (1.5,0.25,5) -- (1.0,0.25,5) -- cycle;
+      \fill[sred!25, opacity=0.6] (0,0,0) -- (2.5,0,0) -- (2.5,1.25,0) -- (0,1.25,0) -- cycle;
+      \fill[sred!25, opacity=0.6] (0,0,5) -- (2.5,0,5) -- (2.5,1.25,5) -- (0,1.25,5) -- cycle;
+      \node[font=\scriptsize, sred!80!black] at (1.25,-0.45,0) {port 1};
+      \node[font=\scriptsize, sred!80!black] at (2.7,1.45,5) {port 2};
+      \draw[-{Stealth[length=1.3mm]}] (-0.4,0,0) -- (-0.4,0,1.5) node[above left, font=\scriptsize] {$z$};
+      \node[font=\scriptsize, align=center] at (1.6,-1.1,0) {(b) \SI{20}{mm} of line, two waveports};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{The object of check 9. (a) Cross-section: zero-thickness PEC strip on \SI{0.5}{mm} of FR-4 ($\tand = 0.02$,
+    constant) in a PEC box. (b) The line is \SI{20}{mm} long, with a waveport at each end (shaded). The
+    three-dimensional model uses half of the box, with a magnetic (PMC) wall on the symmetry plane, because the
+    quasi-TEM mode is even. The second mode of the box is evanescent at \SI{20}{GHz} (cut-off near \SI{27}{GHz}).}
+  \label{fig:cn-box}
+\end{figure}
+
+On this object three models are compared, all with S-parameters on \SI{50}{\ohm}:
+\begin{itemize}
+  \item[(A)] the three-dimensional finite elements of \cref{ch:fem3d}, on half of the box with a magnetic wall on the
+    symmetry plane, a mesh extruded along $z$ from a cross-section graded towards the strip edges, and a waveport at
+    each end carrying the quasi-TEM mode computed on the port face; three mesh levels, the finest with \num{87539}
+    edges;
+  \item[(B)] the \emph{static} line model: $C$, $G$ and $L$ of the boxed cross-section from the static solver
+    (Richardson-extrapolated over three meshes), $R = 0$, and the telegrapher equations;
+  \item[(C)] the \emph{full-wave} line model: the propagation constant $\gamma(f)$ and characteristic impedance
+    $Z_c(f)$ of the quasi-TEM mode computed by the mode solver of \cref{ch:ports} on the same cross-section at each
+    frequency, inserted into the same telegrapher equations through $Z = \gamma Z_c$, $Y = \gamma/Z_c$ (so that
+    $\sqrt{ZY} = \gamma$ and $\sqrt{Z/Y} = Z_c$).
+\end{itemize}
+Comparing (A) with (C) tests the three-dimensional solver: for a uniform line, the exact three-dimensional field is
+the two-dimensional mode travelling along $z$, so (C) is the exact answer up to its own small discretisation error.
+Comparing (B) with (C) tests nothing numerical: both are accurate solutions of their own equations, and their
+difference is the physics that the static model leaves out.
+
+\subsection{The result}
+
+\Cref{fig:cn-check9}a shows the differences in $\abs{S_{21}}$. The three-dimensional result agrees with the full-wave
+line model to \SI{0.0019}{dB} over the whole band, ten times better than the target of \SI{0.02}{dB}; the complex
+$S_{21}$ agrees to $1.6\times10^{-2}$. On the same scale, the static line model drifts away quadratically with
+frequency and reaches \SI{0.153}{dB} at \SI{20}{GHz}. The three-dimensional result therefore misses the plan's target
+of \SI{0.1}{dB} against the static model (check 9.1: \SI{0.155}{dB}), and it misses it for the right reason: it is
+the static model that is wrong at high frequency. Panel (b) shows the same story in the phase: \ang{1.1} between (A)
+and (C), against \ang{32} between (B) and (C) at \SI{20}{GHz}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=17mm}, width=0.47\linewidth,
+        height=0.38\linewidth, grid=major, xlabel={frequency [\si{GHz}]}, xmin=0, xmax=21,
+        legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[ylabel={difference of $\abs{S_{21}}$ [dB]}, ymin=-0.03, ymax=0.17, legend pos=north west,
+          title={\footnotesize (a) magnitude}]
+        \addplot[fill=sgray!15, draw=none, forget plot] coordinates {(0,-0.1) (21,-0.1) (21,0.1) (0,0.1)} -- cycle;
+        \addplot[sgray, densely dashed, thick] table[x=f, y=dBC_] {../figures/data/ch09_check09.dat};
+        \addlegendentry{static line (B) $-$ full-wave line (C)}
+        \addplot[sblue, mark=o, mark size=1.5pt, thick] table[x=f, y=d3C] {../figures/data/ch09_check09.dat};
+        \addlegendentry{3D FEM (A) $-$ full-wave line (C)}
+      \nextgroupplot[ylabel={difference of $\arg S_{21}$ [deg]}, ymin=-5, ymax=35, legend pos=north west,
+          title={\footnotesize (b) phase}]
+        \addplot[sgray, densely dashed, thick] table[x=f, y=phBC] {../figures/data/ch09_check09.dat};
+        \addlegendentry{(B) $-$ (C)}
+        \addplot[sblue, mark=o, mark size=1.5pt, thick] table[x=f, y=ph3C] {../figures/data/ch09_check09.dat};
+        \addlegendentry{(A) $-$ (C)}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Check 9: the \SI{20}{mm} boxed microstrip of \cref{fig:cn-box}, $S_{21}$ on \SI{50}{\ohm}. (a) Differences in
+    $\abs{S_{21}}$: the three-dimensional solver (finest mesh) agrees with the full-wave line model to \SI{0.002}{dB};
+    the static RLGC line model differs from both by up to \SI{0.15}{dB} (shaded: the plan's \SI{0.1}{dB} band). (b)
+    The same in the phase. Data: \code{book/scripts/ch09\_check09.py} (models rebuilt from \code{out/check\_09.json}
+    and the Touchstone file of the check).}
+  \label{fig:cn-check9}
+\end{figure}
+
+\subsection{What the static model misses: quasi-TEM dispersion}
+
+Why does the static model drift? The static field pattern is computed as if the frequency were zero, and the field
+of the microstrip lives partly in air, partly in the substrate. At zero frequency the share is set by electrostatics:
+$\epseff = C/C_0 = 3.204$ in the box. As the frequency increases, the wave in the substrate would like to travel more
+slowly than the wave in air, and the field is progressively pulled into the substrate, where the longitudinal field
+components that \cref{ch:static} estimated allow the two parts to move together. The effective permittivity, defined
+by $\beta = k_0\sqrt{\epseff}$ with $k_0$ the vacuum wavenumber, therefore climbs from $C/C_0$ towards $\epsr$.
+
+\Cref{fig:cn-disp}a shows the computed rise. The full-wave $\epseff$ is $3.205$ at \SI{1}{GHz}, $3.291$ at
+\SI{10}{GHz} and $3.448$ at \SI{20}{GHz}: $+7.6\,\%$ above the static value. The estimate of \cref{ch:static} says the
+relative change should be of the order of $\kappa^2$; check 9 uses the slightly sharper measure
+$\kappa^2 = (k_0h)^2(\epsr - 1)$, which is $3.7\times10^{-4}$ at \SI{1}{GHz} and $0.149$ at \SI{20}{GHz}. The ratio of
+the observed change to $\kappa^2$ is $0.82$ at \SI{1}{GHz} and $0.51$ at \SI{20}{GHz}: the change is indeed second
+order in $k_0h$ at low frequency, and it saturates as $\epseff$ approaches $\epsr$, the same behaviour that the
+Kirschning--Jansen formula showed in \cref{ch:static}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=17mm}, width=0.47\linewidth,
+        height=0.38\linewidth, grid=major, xlabel={frequency [\si{GHz}]}, xmin=0, xmax=21,
+        legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[ylabel={relative change [\%]}, ymin=0, ymax=16, legend pos=north west,
+          title={\footnotesize (a) $\epseff(f)/\epseff(0) - 1$}]
+        \addplot[sblue, thick, mark=*, mark size=1.2pt] table[x=f, y expr=100*\thisrow{disp}] {../figures/data/ch09_check09.dat};
+        \addlegendentry{full-wave mode (C)}
+        \addplot[sgray, dashed, thick] table[x=f, y expr=100*\thisrow{kap2}] {../figures/data/ch09_check09.dat};
+        \addlegendentry{$\kappa^2 = (k_0h)^2(\epsr - 1)$}
+      \nextgroupplot[ylabel={$\Real Z$ [\si{\ohm}]}, ymin=48, ymax=60, legend pos=north west,
+          title={\footnotesize (b) impedance definitions}]
+        \addplot[sred, thick] table[x=f, y=Zpv] {../figures/data/ch09_check09.dat};
+        \addlegendentry{$Z_{pv}$, voltage on the centre line}
+        \addplot[sblue, thick] table[x=f, y=Zpi] {../figures/data/ch09_check09.dat};
+        \addlegendentry{$Z_{pi}$ (power and strip current)}
+        \addplot[sgray, dashed] table[x=f, y=Z0] {../figures/data/ch09_check09.dat};
+        \addlegendentry{static $Z_0$}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{The quasi-TEM mode of the boxed microstrip, computed at each frequency by the mode solver of
+    \cref{ch:ports}. (a) Relative rise of the effective permittivity above its static value $C/C_0 = 3.204$, against
+    the square of the small parameter: $+7.6\,\%$ at \SI{20}{GHz}. (b) Two definitions of the characteristic
+    impedance, which agree with the static $Z_0 = \SI{50.1}{\ohm}$ at low frequency and part at high frequency.
+    Data: \code{book/scripts/ch09\_check09.py}.}
+  \label{fig:cn-disp}
+\end{figure}
+
+The dispersion changes the S-parameters in two ways. The phase: over \SI{20}{mm} at \SI{20}{GHz} the extra phase is
+$0.56$ rad, the \ang{32} of \cref{fig:cn-check9}b. And the loss, which is less obvious: the same pull of the field
+into the lossy substrate raises the dielectric attenuation, from $\alpha = GZ_0/2 = \SI{6.65}{Np/m}$ in the static
+model to \SI{7.52}{Np/m} in the full-wave mode at \SI{20}{GHz}, $13\,\%$ more. Over \SI{20}{mm} this is
+$0.0175$ Np, that is \SI{0.15}{dB}: the whole discrepancy of check 9.1. No solver could have met the plan's target
+against the static model, however accurate: the target asked the static model for something it cannot do. We kept
+the failure, with this explanation, rather than move the target (\cref{sec:cn-verification}).
+
+What does this mean for the channel? The line model of the rest of the chapter is quasi-static. Over the
+\SI{20}{cm} of the channel, ten times the length of check 9, the missing dispersion would add roughly ten times its
+effect: about \SI{1.5}{dB} of loss at \SI{20}{GHz} and a phase error of five or six radians. At the Nyquist frequency of
+16~Gb/s (\SI{8}{GHz}), where $\epseff$ has risen by about $2\,\%$, the static and full-wave models of check 9 differ
+by about \SI{0.02}{dB}, so about \SI{0.2}{dB} over the channel. (These are estimates scaled from the boxed line of
+check 9; the open microstrip of the channel disperses slightly differently.)
+The eye diagrams below are therefore slightly optimistic at 32~Gb/s. A production tool would feed the line model
+with the full-wave $\gamma(f)$ and $Z_c(f)$ of the mode solver, exactly as model (C) does.
+
+\begin{insummary}
+Check 9 compares a three-dimensional solve of a \SI{20}{mm} boxed microstrip with two line models. With the full-wave
+$\gamma(f)$, $Z_c(f)$ of the port mode, the agreement is \SI{0.002}{dB}. With the static RLGC, it is \SI{0.15}{dB}:
+the quasi-TEM dispersion ($\epseff$ $+7.6\,\%$ at \SI{20}{GHz}, $\alpha_d$ $+13\,\%$) is missing from the static
+model. Check 9.1 fails because of the reference, not of the solver.
+\end{insummary}
+
+%======================================================================================================================
+\section{Impedance definitions and the \texorpdfstring{\SI{50}{\ohm}}{50 ohm} reference}
+\label{sec:cn-imp}
+
+\subsection{The problem}
+
+The three-dimensional solver returns S-parameters in the \emph{modal} reference: at each port, the field is written
+as $(a + b)$ times the electric field of the port mode, normalised to carry one watt, and $S = b/a$. This is not yet
+what a circuit simulator, a Touchstone file or an eye-diagram tool wants, which is S-parameters on a fixed
+\SI{50}{\ohm}. To change reference we need a voltage and a current at the port, and the quasi-TEM mode does not have
+a unique voltage.
+
+\Cref{ch:ports} explained why. For a TEM mode the transverse electric field is a gradient, so its line integral
+from the ground to the strip does not depend on the path: that is the voltage. For a quasi-TEM mode the transverse
+field has a small curl (of relative size $\kappa^2$), and the line integral depends on where the path runs. The
+current, on the other hand, is unique: it is the total longitudinal current on the strip, given by Ampère's law around
+the strip, and it is the current of the telegrapher equations.
+
+\subsection{Two definitions}
+
+Given the complex power $P$ carried by the mode, two definitions are in use. The power--current impedance uses only
+the current,
+\[
+  Z_{pi} = \frac{2P}{\abs{I}^2} ,
+\]
+and the power--voltage impedance uses a voltage $V$ computed along a chosen path, $Z_{pv} = \abs V^2/(2P^*)$. At low
+frequency both tend to the static $Z_0$; at \SI{1}{GHz} they agree with it to $10^{-3}$. At high frequency they
+part (\cref{fig:cn-disp}b): at \SI{20}{GHz}, $Z_{pi} = \SI{51.1}{\ohm}$, whereas $Z_{pv} = \SI{58.4}{\ohm}$ with the
+voltage taken on the centre line of the strip and \SI{57.9}{\ohm} with the path at $x = w/4$. The spread between the
+two $Z_{pv}$ values is the path dependence itself.
+
+We use $Z_{pi}$ everywhere, at the three-dimensional ports and in the full-wave line model (C), because it rests
+only on quantities that are unique: the power and the strip current. This choice follows \textcite{MarksWilliams1992},
+who showed that power and current fix a consistent circuit theory for waveguides. It is a definition, not a
+result, and it matters: computing the three-dimensional $S_{50}$ with $Z_{pv}$ instead changes $\abs{S_{21}}$ by up
+to \SI{0.06}{dB} and $S_{11}$ by $0.10$. What does not depend on the choice is the agreement between models that use
+the \emph{same} definition: with $Z_{pv}$ in both (A) and (C), they still agree to \SI{0.003}{dB}.
+
+\subsection{From the modal reference to \texorpdfstring{\SI{50}{\ohm}}{50 ohm}}
+
+With the mode's voltage $V_m = Z_{pi}I_m$ and current $I_m$ (per unit modal amplitude), the port voltage and current,
+current flowing into the device, are
+\[
+  V = V_m(a + b), \qquad I = I_m(a - b) .
+\]
+Collect the two ports in vectors and write $\vec b = \Mat S\vec a$. Then $\vec V = \Mat D_V(\Mat 1 + \Mat S)\vec a$ and
+$\vec I = \Mat D_I(\Mat 1 - \Mat S)\vec a$, with the diagonal matrices $\Mat D_V = \operatorname{diag}(V_m)$ and
+$\Mat D_I = \operatorname{diag}(I_m)$. Eliminating $\vec a$ between the two gives the impedance matrix, $\vec V =
+\Mat Z\vec I$ with
+\begin{equation}
+  \Mat Z = \Mat D_V(\Mat 1 + \Mat S)(\Mat 1 - \Mat S)^{-1}\Mat D_I^{-1} .
+  \label{eq:cn-Z}
+\end{equation}
+The impedance matrix is a circuit quantity that no longer remembers the modal normalisation. From it, the
+S-matrix on a real reference $Z_{\mathrm{ref}} = \SI{50}{\ohm}$ at both ports is the usual
+\[
+  \Mat S_{50} = (\Mat Z - Z_{\mathrm{ref}}\Mat 1)(\Mat Z + Z_{\mathrm{ref}}\Mat 1)^{-1} ,
+\]
+which, for a real reference, is a power-wave S-matrix in the sense of \cref{ch:si}. One subtlety: with
+$\tand > 0$ the characteristic impedance is complex ($\Imag Z_{pi}/\Real Z_{pi}\approx\tand_{\mathrm{eff}}/2$, about
+$1\,\%$), and the modal S is then a pseudo-wave S-matrix referenced to a complex impedance. We never apply the
+power-wave renormalisation formula to it directly; we always go through \cref{eq:cn-Z}.
+
+\begin{insummary}
+A quasi-TEM mode has a unique current but no unique voltage. We define the port impedance by power and current,
+$Z_{pi} = 2P/\abs I^2$ (\SI{51.1}{\ohm} at \SI{20}{GHz}, against $Z_{pv}\approx\SI{58}{\ohm}$), and move from the modal
+reference to \SI{50}{\ohm} through the impedance matrix \eqref{eq:cn-Z}. The choice changes $\abs{S_{21}}$ by
+\SI{0.06}{dB}; consistent models agree whatever the choice.
+\end{insummary}
+
+%======================================================================================================================
+\section{Passivity and an exact energy identity}
+\label{sec:cn-passivity}
+
+\subsection{What passivity means for an S-matrix}
+
+A passive device cannot deliver more power than it receives. With power waves on a real reference, the power entering
+the device is $\norm{\vec a}^2 - \norm{\vec b}^2 = \vec a^H(\Mat 1 - \Mat S^H\Mat S)\vec a$, and passivity means
+that this is non-negative for every excitation $\vec a$, that is, every singular value of $\Mat S$ is at most one:
+$\sigma_{\max}(\Mat S)\le1$ (\cref{ch:si}). Passivity matters in practice: a slightly active S-matrix, produced by a
+measurement error or a bad interpolation, can make a time-domain simulation of a long channel grow without bound.
+Check 10 tests $\sigma_{\max}(\Mat S_{50})\le1$ for the microstrip of check 9 at every frequency.
+
+\subsection{Why the test is not trivial here}
+
+For lossless ports, power waves are the modal amplitudes and passivity of $\Mat S_{50}$ would follow from the
+energy balance of the field. With a lossy substrate the port modes themselves are lossy: their fields are complex, the
+modal power is not $\abs a^2 - \abs b^2$ (there is a cross term of order $\tand\,\abs{b}$), and $\sigma_{\max}\le1$ for
+the modal S is not a theorem. So the test is made on $\Mat S_{50}$, and it rests on a discrete identity that we now
+derive.
+
+\subsection{The discrete energy identity}
+
+Recall the discrete system of the three-dimensional solver (\cref{ch:fem3d}). The unknowns are the edge coefficients
+$\vec x$ of the field and the port amplitudes; the first block row reads
+\[
+  \Mat A_0\vec x + \jj\omega\mu_0\Mat U\vec c = 2\jj\omega\mu_0\Mat U\vec a ,
+\]
+where $\Mat A_0 = \sum_r(\Mat K_r - k_0^2\varepsilon_r\Mat T_r)$ collects the curl--curl matrices $\Mat K_r$ and mass
+matrices $\Mat T_r$ of the regions $r$ (air, substrate), both real and symmetric; the columns $\vec u_p$ of $\Mat U$
+couple the field to the mode of port $p$, and $\vec c$ holds the modal amplitudes of the total field on the ports.
+Multiply the row on the left by $\vec x^H$:
+\[
+  \vec x^H\Mat A_0\vec x = \jj\omega\mu_0\,(\vec x^H\Mat U)(2\vec a - \vec c) .
+\]
+Now take imaginary parts on both sides. On the left, $\vec x^H\Mat K_r\vec x$ and $\vec x^H\Mat T_r\vec x$ are real,
+because the matrices are real and symmetric; only the complex permittivity of the substrate,
+$\Imag\varepsilon_{\mathrm{sub}} = -\varepsilon'\tand$, contributes:
+\[
+  \Imag(\vec x^H\Mat A_0\vec x) = k_0^2\,\varepsilon'\tand\;\vec x^H\Mat T_{\mathrm{sub}}\vec x .
+\]
+On the right, $\Imag(\jj z) = \Real z$, so the imaginary part is $\omega\mu_0\Real[(\vec x^H\Mat U)(2\vec a - \vec c)]$.
+In the port model, the tangential magnetic field on port $p$ is $(2a_p - c_p)$ times the mode's magnetic field, and
+$\vec u_p^H\vec x$ is the integral of the field's cross product with that mode, so the power entering through port $p$
+is $P_p = \tfrac12\Real[(2a_p - c_p)^*(\vec u_p^H\vec x)]$, the real part of the complex conjugate of the same
+product. Equating, dividing by $2\omega\mu_0$ and using $k_0^2/(\omega\mu_0) = \omega\varepsilon_0$:
+\begin{equation}
+  \sum_p P_p = \frac{\omega\varepsilon_0\varepsilon'\tand}{2}\;\vec x^H\Mat T_{\mathrm{sub}}\vec x
+  = \frac{\omega\varepsilon_0\varepsilon''}{2}\int_{\mathrm{sub}}\abs{\Ev_h}^2\,\dd V \;\ge\;0 .
+  \label{eq:cn-energy}
+\end{equation}
+This is Poynting's theorem for the discrete field: the power entering through the ports equals the power
+dissipated in the substrate. It holds exactly, on every mesh, to round-off, because nothing was approximated after
+the discretisation. It also tells us that the discrete problem is passive, whatever the mesh.
+
+\subsection{The result}
+
+Check 10 confirms \eqref{eq:cn-energy} to $1.5\times10^{-12}$ relative, for both excitations at all twenty frequencies,
+and finds $\sigma_{\max}(\Mat S_{50})\le1 - 6.0\times10^{-4}$: the device is passive with a margin that grows with the
+dissipated power (\cref{fig:cn-passivity}). At \SI{1}{GHz}, where only $1.3\,\%$ of the incident power is
+dissipated, the margin is smallest; at \SI{20}{GHz} the substrate absorbs $26\,\%$ and the margin is $0.14$.
+Reciprocity, $\Mat S = \Mat S^\T$, holds to $4.6\times10^{-14}$. As a control, the same structure without loss gives a
+unitary S-matrix, $\norm{\Mat S^H\Mat S - \Mat 1}\le3.2\times10^{-14}$, in the modal and in the \SI{50}{\ohm}
+reference.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.66\linewidth, height=0.4\linewidth, xlabel={frequency [\si{GHz}]},
+        ylabel={per watt incident}, xmin=0, xmax=21, ymin=0, ymax=0.28, legend pos=north west, legend cell align=left]
+      \addplot[sred, thick, mark=square, mark size=1.5pt] table[x=f, y=loss] {../figures/data/ch09_check10.dat};
+      \addlegendentry{power dissipated in the substrate}
+      \addplot[sblue, thick, mark=*, mark size=1.3pt] table[x=f, y=margin] {../figures/data/ch09_check10.dat};
+      \addlegendentry{passivity margin $1 - \sigma_{\max}(\Mat S_{50})$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Check 10: passivity of the \SI{20}{mm} microstrip (three-dimensional solver, coarsest mesh of check 9;
+    passivity is a property of the discrete system on every mesh). The margin is positive at every frequency and grows
+    with the dissipated power; the energy identity \eqref{eq:cn-energy} holds to $1.5\times10^{-12}$. Data:
+    \code{book/scripts/ch09\_check09.py}, from \code{out/check\_10.json}.}
+  \label{fig:cn-passivity}
+\end{figure}
+
+\begin{insummary}
+Passivity is $\sigma_{\max}(\Mat S)\le1$. For the lossy microstrip it follows from an exact discrete energy identity:
+the power entering the ports equals the power dissipated in the substrate, \cref{eq:cn-energy}, verified to
+$1.5\times10^{-12}$. The \SI{50}{\ohm} S-matrix is passive with margin $6\times10^{-4}$ at \SI{1}{GHz} and $0.14$ at
+\SI{20}{GHz}.
+\end{insummary}
+
+%======================================================================================================================
+\section{Insertion and return loss against a budget}
+\label{sec:cn-loss}
+
+\subsection{The channel in the frequency domain}
+
+From here on we work with the full channel of \cref{fig:cn-channel}: \SI{5}{cm} of the \SI{50}{\ohm} line, the
+\SI{6}{mm} neck-down, \SI{14.4}{cm} of line, cascaded with the star product of \cref{ch:si}, between \SI{50}{\ohm}
+terminations. The neck-down uses its own static solve and, since no separate eddy-current solve was run for it, the
+internal impedance of the \SI{50}{\ohm} line scaled by the width ratio $w_{50}/w$ (most of the loss is in the strip,
+whose resistance scales as $1/w$; an approximation, stated as such).
+
+The first figure a designer looks at is \cref{fig:cn-il}: the \emph{insertion loss} $-20\log_{10}\abs{S_{21}}$, how much
+of the signal is lost from end to end, and the \emph{return loss} $-20\log_{10}\abs{S_{11}}$, how much is reflected
+back. Both are read against a budget, a frequency-dependent limit taken from the interface specification.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.8\linewidth]{../figures/si_insertion_return_loss.png}
+  \caption{Insertion loss $\abs{S_{21}}$ and return loss $\abs{S_{11}}$ of the \SI{20}{cm} channel (line model with
+    eddy-current $R$, $L$ and the causal dielectric), on \SI{50}{\ohm}. Dashed: illustrative insertion-loss budgets,
+    straight lines from \SI{0}{dB} at DC to \SI{10}{dB} at the \SI{8}{GHz} Nyquist frequency of 16~Gb/s and \SI{15}{dB}
+    at the \SI{16}{GHz} Nyquist frequency of 32~Gb/s; dotted: an illustrative return-loss limit. These limits were
+    chosen for the illustration and are not taken from a standard. Circles: the same channel with its first
+    \SI{2}{cm} replaced by the three-dimensional block of check 9. Produced by \code{examples/si\_dashboard.py}.}
+  \label{fig:cn-il}
+\end{figure}
+
+\subsection{How to read the insertion loss}
+
+The key frequency of a non-return-to-zero (NRZ) link is the \emph{Nyquist frequency}, half the bit rate: the
+alternating pattern $1010\dots$, the fastest the signal can change, is a square wave at that frequency. It is
+\SI{8}{GHz} at 16~Gb/s and \SI{16}{GHz} at 32~Gb/s. Interface specifications put their insertion-loss limit there,
+because the receiver's equaliser is designed to recover a given loss at Nyquist. The channel loses \SI{5.3}{dB} at
+\SI{8}{GHz} and \SI{10.2}{dB} at \SI{16}{GHz}: within the illustrative budgets of \SI{10}{dB} and \SI{15}{dB}, with
+about \SI{5}{dB} of margin in both cases.
+
+Where does the loss come from? The low-loss formula of \cref{ch:tlines}, $\alpha\approx R/(2Z_0) + GZ_0/2$, splits it
+into its two causes. At \SI{10}{GHz} the table gives $R = \SI{29.8}{\ohm/m}$ and $G = \SI{134.9}{mS/m}$, hence
+$\alpha_c = \SI{0.30}{Np/m}$ and $\alpha_d = \SI{3.37}{Np/m}$. The dielectric causes about $92\,\%$ of the loss of this
+channel. This is typical of FR-4 above a few gigahertz, and it is why fast links use laminates with $\tand$ around
+$0.002$--$0.005$: the copper alone would cost only about \SI{0.5}{dB} over \SI{20}{cm} at \SI{10}{GHz}. (Surface
+roughness, not modelled, would raise the copper's share.) The loss grows almost linearly with frequency, the
+signature of dielectric loss, with the slight downward curvature of the $\sqrt f$ conductor part.
+
+The circles in \cref{fig:cn-il} use the three-dimensional block of check 9 for the first \SI{2}{cm}. They differ from
+the all-line chain by \SI{+0.03}{dB} at \SI{8}{GHz} and \SI{-0.005}{dB} at \SI{16}{GHz}: the block has no copper loss,
+a constant $\tand$, the box, and the dispersion, effects that partly cancel and are all small on \SI{2}{cm}.
+
+\subsection{How to read the return loss}
+
+The return loss tells how well matched the channel is. A perfectly matched channel has $\abs{S_{11}} = 0$; any
+impedance change reflects. Here the only discontinuity is the neck-down, and its signature can be read off the curve.
+A short section of impedance $Z_2$ in a line of impedance $Z_1$ reflects at its entrance with
+$\Gamma = (Z_2 - Z_1)/(Z_2 + Z_1)$ and at its exit with $-\Gamma$, the second reflection delayed by the round trip
+$T_{\mathrm{rt}}$ inside the section. For small $\Gamma$ the two add to
+\[
+  S_{11}\approx\Gamma\bigl(1 - \ee^{-\jj\omega T_{\mathrm{rt}}}\bigr), \qquad
+  \abs{S_{11}}\approx2\abs\Gamma\,\abs{\sin(\omega T_{\mathrm{rt}}/2)} .
+\]
+With $\Gamma = 10/110 = 0.091$ and $T_{\mathrm{rt}} = 2\times\SI{6}{mm}/v = \SI{70.6}{ps}$ (the neck-down's velocity is
+$0.567\,c_0$), the reflection is largest near $1/(2T_{\mathrm{rt}}) = \SI{7.1}{GHz}$, where it reaches
+$2\Gamma = 0.18$, that is \SI{-14.8}{dB}, and vanishes at $1/T_{\mathrm{rt}} = \SI{14.2}{GHz}$: the deep notch of
+\cref{fig:cn-il}. The observed maximum up to \SI{16}{GHz} is \SI{-16.7}{dB}, about \SI{2}{dB} below $2\Gamma$, because
+the reflection travels \SI{10}{cm} of lossy line, to the neck-down and back, before it reaches the port. The fine ripple
+on top comes from the small mismatch between the lossy line's $Z_c$ and \SI{50}{\ohm} at the two ends.
+
+\begin{insummary}
+Read the insertion loss at the Nyquist frequency (half the bit rate) against the budget: \SI{5.3}{dB} at \SI{8}{GHz},
+\SI{10.2}{dB} at \SI{16}{GHz}, $92\,\%$ of it dielectric. Read the return loss for discontinuities: the neck-down
+gives $\abs{S_{11}}\approx2\abs\Gamma\abs{\sin(\omega T_{\mathrm{rt}}/2)}$, maximum \SI{-16.7}{dB} near \SI{7}{GHz}, a
+notch at \SI{14.2}{GHz}.
+\end{insummary}
+
+%======================================================================================================================
+\section{Time-domain reflectometry}
+\label{sec:cn-tdr}
+
+\subsection{The instrument and what it measures}
+
+The return loss says that there is a discontinuity; it does not say where, and its ripple pattern is hard to read when
+there are several. Time-domain reflectometry answers both questions directly. A TDR instrument launches a fast voltage
+step into the channel from a source matched to $Z_{\mathrm{ref}}$ and records the voltage at its port
+(\cref{fig:cn-tdr-setup}). Until something reflects, the port sees only the incident step. Each impedance change
+along the line sends part of the step back, and the reflected voltage arrives at the port after the round trip to
+the discontinuity.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm]
+    % source
+    \draw[thick] (0,0) circle (0.3); \draw[thick] (-0.15,-0.1) -- (-0.05,-0.1) -- (-0.05,0.1) -- (0.15,0.1);
+    \draw[thick] (0,0.3) -- (0,0.8) -- (0.4,0.8);
+    \draw[thick] (0.4,0.65) rectangle (1.2,0.95); \node[font=\scriptsize] at (0.8,1.2) {$Z_{\mathrm{ref}}$};
+    \draw[thick] (1.2,0.8) -- (1.8,0.8);
+    \draw[thick] (0,-0.3) -- (0,-0.6) -- (11,-0.6);
+    \fill (1.8,0.8) circle (0.05); \node[font=\scriptsize, above] at (1.8,0.85) {$v(t)$};
+    % lines
+    \draw[thick] (1.8,0.8) -- (5.5,0.8); \node[font=\scriptsize] at (3.6,0.5) {$Z_{\mathrm{ref}}$, delay $T_1$};
+    \draw[line width=1.6pt, sorange] (5.5,0.8) -- (6.7,0.8); \node[font=\scriptsize] at (6.1,0.5) {$Z_2$};
+    \draw[thick] (6.7,0.8) -- (10.4,0.8); \node[font=\scriptsize] at (8.5,0.5) {$Z_{\mathrm{ref}}$};
+    \draw[thick] (10.4,0.65) rectangle (10.7,0.95); \draw[thick] (10.7,0.8) -- (11,0.8) -- (11,-0.6);
+    \node[font=\scriptsize, anchor=west] at (10.75,1.15) {load};
+    % waves
+    \draw[-{Stealth[length=1.6mm]}, sblue, thick] (2.2,1.35) -- node[above, font=\scriptsize] {incident step} (4.8,1.35);
+    \draw[{Stealth[length=1.6mm]}-, sred, thick] (2.2,-0.15) -- node[below, font=\scriptsize] {reflected: $\Gamma$, then $-\Gamma$} (5.3,-0.15);
+    % sketch of v(t)
+    \begin{scope}[shift={(0.4,-3.2)}]
+      \draw[->] (0,0) -- (5.2,0) node[right, font=\scriptsize] {$t$};
+      \draw[->] (0,0) -- (0,1.9) node[above, font=\scriptsize] {$v(t)/V_{\mathrm{inc}}$};
+      \draw[sblue, thick] (0,0) -- (0.3,0) .. controls (0.45,0) and (0.45,1) .. (0.6,1) -- (2.0,1)
+        .. controls (2.15,1) and (2.15,1.35) .. (2.3,1.35) -- (2.9,1.35) .. controls (3.05,1.35) and (3.05,1) .. (3.2,1) -- (5,1);
+      \draw[densely dashed] (2.15,0) -- (2.15,1.2); \node[font=\scriptsize, below] at (2.15,0) {$2T_1$};
+      \draw[densely dashed] (3.05,0) -- (3.05,1.2); \node[font=\scriptsize, below] at (3.15,0) {$2T_1 + T_{\mathrm{rt}}$};
+      \node[font=\scriptsize, anchor=west] at (3.3,1.55) {$1 + \rho(t)$, $\rho = \Gamma$ on the plateau};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Time-domain reflectometry. A step from a source matched to $Z_{\mathrm{ref}}$ travels down the line; an
+    impedance step to $Z_2$ at delay $T_1$ reflects $\Gamma = (Z_2 - Z_{\mathrm{ref}})/(Z_2 + Z_{\mathrm{ref}})$, and
+    the exit of the section reflects $-\Gamma$. The port voltage (below, for $Z_2 > Z_{\mathrm{ref}}$) is the incident
+    step plus the reflections, each arriving after its round trip.}
+  \label{fig:cn-tdr-setup}
+\end{figure}
+
+\subsection{From \texorpdfstring{$S_{11}$}{S11} to an impedance profile}
+
+With power waves on $Z_{\mathrm{ref}}$, the reflected wave is $b_1 = S_{11}a_1$, and the reflected voltage per volt of
+incident step is the step response of $S_{11}$:
+\[
+  \rho(t) = \text{step response of } S_{11}(f)\,E(f) ,
+\]
+where $E(f)$ is the spectrum of the edge, discussed below. It is computed exactly as the step responses of
+\cref{ch:si}: inverse FFT on a uniform grid from DC to $f_{\max}$, with the step integrated analytically.
+
+Now suppose the line has one impedance step, from $Z_{\mathrm{ref}}$ to $Z_2$, seen through a matched lossless lead of
+delay $T_1$. Then $\rho(t) = \Gamma\,u(t - 2T_1)$ with $u$ the edge and $\Gamma = (Z_2 - Z_{\mathrm{ref}})/(Z_2 +
+Z_{\mathrm{ref}})$. On the plateau after the edge, $\rho = \Gamma$; solving for $Z_2$,
+\[
+  \Gamma(Z_2 + Z_{\mathrm{ref}}) = Z_2 - Z_{\mathrm{ref}}\quad\Longrightarrow\quad Z_2 = Z_{\mathrm{ref}}\,\frac{1 + \Gamma}{1 - \Gamma} .
+\]
+Applying this formula to $\rho(t)$ at every instant gives the \emph{TDR impedance profile}
+\begin{equation}
+  Z_{\mathrm{tdr}}(t) = Z_{\mathrm{ref}}\,\frac{1 + \rho(t)}{1 - \rho(t)} ,
+  \label{eq:cn-ztdr}
+\end{equation}
+plotted against the round-trip time $t$ or the distance $d = vt/2$, with $v$ the velocity of the lead.
+\Cref{eq:cn-ztdr} is exact up to the first discontinuity: before it, $\rho = 0$ and $Z_{\mathrm{tdr}} = Z_{\mathrm{ref}}$;
+on the plateau behind it, $Z_{\mathrm{tdr}} = Z_2$. Beyond the first discontinuity it is a first-order reading. A
+later discontinuity is seen through the earlier ones (its step is multiplied by the transmission factor $1 - \Gamma^2$
+and mixed with multiple reflections), and on a lossy line $Z_{\mathrm{tdr}}$ creeps slowly with time even where the
+impedance is constant: for constant $R$ and $G$ the reflection of a long lossy line grows as
+$\rho(t)\approx(R/L - G/C)\,t/4$, which check 21 verifies to $0.7\,\%$. Instruments remove these effects with
+``peeling'' algorithms, which we have not implemented.
+
+\subsection{The edge and its rise time}
+
+A real step has a finite rise time, which sets the resolution of the TDR: two discontinuities closer than about
+$t_rv/2$ merge into one feature. We model the edge as an ideal step smoothed by a Gaussian of standard deviation
+$\sigma$,
+\[
+  u(t) = \tfrac12\bigl(1 + \operatorname{erf}(t/(\sigma\sqrt2))\bigr), \qquad E(f) = \ee^{-2\pi^2\sigma^2f^2} .
+\]
+Its spectrum is real and positive, so it shifts no delay (the \SI{50}{\%} point is exactly at $t = 0$), and it decays
+fast enough that the computed response is band-limited to round-off on our grids. The $p$-level of the edge is
+reached at $t = \sigma\Phi^{-1}(p)$, with $\Phi$ the standard normal distribution function, so the two usual rise
+times are
+\[
+  t_r^{20\text{--}80} = 2\Phi^{-1}(0.8)\,\sigma = 1.683\,\sigma, \qquad t_r^{10\text{--}90} = 2\Phi^{-1}(0.9)\,\sigma = 2.563\,\sigma .
+\]
+The dashboard uses $t_r^{20\text{--}80} = \SI{30}{ps}$ ($\sigma = \SI{17.8}{ps}$, $t_r^{10\text{--}90} = \SI{45.7}{ps}$), a
+typical instrument value; on the \SI{50}{\ohm} line ($v = 0.558\,c_0$) the resolution is then about \SI{2.5}{mm}.
+
+\subsection{Reading the TDR of the channel}
+
+\Cref{fig:cn-tdr} shows the profile. It starts at \SI{50.0}{\ohm}, the line being matched to the reference. The
+neck-down appears as a bump whose rising edge crosses its half height at \SI{595}{ps}, against $2\times\SI{5}{cm}/v =
+\SI{597}{ps}$ predicted: the TDR locates it at \SI{4.98}{cm}. Late in time, just before the far end, the profile
+reads \SI{49.9}{\ohm} rather than 50. This is not a real change of impedance: late in time the reading is set by the
+lower frequencies of the edge, at which the lossy line's characteristic impedance differs slightly from the static
+value, and by the creep of the lossy line; with frequency-dependent loss the two cannot be read off separately. At the end, the \SI{50}{\ohm} load gives no reflection.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.78\linewidth]{../figures/si_tdr.png}
+  \caption{TDR impedance profile of the channel, Gaussian step with $t_r^{20\text{--}80} = \SI{30}{ps}$; top axis:
+    distance $d = vt/2$ with the \SI{5}{GHz} phase velocity of the \SI{50}{\ohm} line. The \SI{6}{mm} neck-down of
+    \SI{60}{\ohm} reads only \SI{57.9}{\ohm}. Produced by \code{examples/si\_dashboard.py}.}
+  \label{fig:cn-tdr}
+\end{figure}
+
+The surprise is the height of the bump: \SI{57.9}{\ohm}, for a neck-down whose static impedance is
+\SI{60.0}{\ohm}. The TDR does not lie; it reports what the edge can resolve. Three effects, which
+\cref{fig:cn-tdr-study} separates, add up to the \SI{2.1}{\ohm}.
+
+\emph{The section is short compared with the edge.} The reflected voltage is the entrance reflection $\Gamma$ minus
+the exit reflection, delayed by the round trip $T_{\mathrm{rt}} = \SI{70.6}{ps}$. Neglecting terms of order
+$\Gamma^2$,
+\[
+  \rho(t)\approx\Gamma\bigl[u(t - t_1) - u(t - t_1 - T_{\mathrm{rt}})\bigr] ,
+\]
+the difference of two Gaussian edges. Its maximum, half-way between them, is
+\[
+  \rho_{\max} = \Gamma\operatorname{erf}\Bigl(\frac{T_{\mathrm{rt}}}{2\sqrt2\,\sigma}\Bigr) .
+\]
+With $\sigma = \SI{17.8}{ps}$ the argument is $1.40$ and $\operatorname{erf}(1.40) = 0.952$: the bump reaches only $95\,\%$
+of $\Gamma = 0.091$, which \eqref{eq:cn-ztdr} turns into \SI{59.5}{\ohm}. The computed lossless channel gives
+\SI{59.50}{\ohm}. Even with no loss at all, a \SI{30}{ps} edge cannot fully resolve a \SI{6}{mm} section.
+
+\emph{The edge is slower when it reaches the neck-down.} The step travels \SI{5}{cm} of lossy line to the neck-down
+and the reflection \SI{5}{cm} back. Loss removes the high frequencies, which slows the edge: the step response of
+\SI{10}{cm} of the lossy line, launched with \SI{30}{ps}, has a 20--80\,\% rise time of \SI{40.5}{ps}. The lossless
+channel with a \SI{40.5}{ps} edge peaks at \SI{58.5}{\ohm}.
+
+\emph{The slowed edge is no longer Gaussian.} Its 10--90\,\% rise time is \SI{67.6}{ps}, 1.67 times the 20--80\,\%
+value, against 1.52 for a Gaussian: dielectric loss gives the edge a long, slow tail, which delays the top of the
+bump further. A Gaussian edge of \SI{46}{ps} would give the observed \SI{57.9}{\ohm}.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=17mm}, width=0.47\linewidth,
+        height=0.4\linewidth, grid=major, legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[xlabel={time from the peak [ps]}, ylabel={$Z_{\mathrm{tdr}}$ [\si{\ohm}]}, xmin=-150, xmax=200,
+          ymin=49, ymax=66, legend pos=north east, title={\footnotesize (a) the neck-down seen by TDR}]
+        \addplot[sgray, dashed, thick] table[x=t, y=lossless] {../figures/data/ch09_tdr.dat};
+        \addlegendentry{lossless channel}
+        \addplot[sgreen!70!black, thick] table[x=t, y=loss0] {../figures/data/ch09_tdr.dat};
+        \addlegendentry{lossy, neck-down at the input}
+        \addplot[sblue, very thick] table[x=t, y=loss5] {../figures/data/ch09_tdr.dat};
+        \addlegendentry{lossy, after \SI{5}{cm} (dashboard)}
+        \addplot[sred, densely dotted] coordinates {(-150,60) (200,60)};
+      \nextgroupplot[xlabel={launched rise time $t_r^{20\text{--}80}$ [ps]}, ylabel={peak of $Z_{\mathrm{tdr}}$ [\si{\ohm}]},
+          xmin=0, xmax=200, ymin=50, ymax=66, legend pos=north east, title={\footnotesize (b) lossless channel}]
+        \addplot[sblue, thick, mark=*, mark size=1.2pt] table[x=tr, y=peak] {../figures/data/ch09_tdr_peak.dat};
+        \addlegendentry{peak, lossless}
+        \addplot[sred, densely dotted] coordinates {(0,60) (200,60)};
+        \addlegendentry{static $Z_0$ of the neck-down}
+        \addplot[sgray, dashed] coordinates {(0,57.904) (200,57.904)};
+        \addlegendentry{dashboard reading, \SI{57.9}{\ohm}}
+        \addplot[only marks, mark=square*, mark size=2pt, sorange] coordinates {(30,59.499) (40.5,58.50)};
+        \node[font=\scriptsize, anchor=west] at (axis cs:42,58.6) {\SI{40.5}{ps}: edge after \SI{10}{cm}};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Why the \SI{60}{\ohm} neck-down reads \SI{57.9}{\ohm}. (a) TDR of the neck-down, aligned on the peak: lossless
+    channel (\SI{59.5}{\ohm}: the \SI{70.6}{ps} round trip is not long enough for a \SI{30}{ps} edge); the lossy
+    neck-down at the input (\SI{59.9}{\ohm}); the dashboard channel, neck-down after \SI{5}{cm} of lossy line
+    (\SI{57.9}{\ohm}). (b) Peak of the lossless TDR against the launched rise time; squares: \SI{30}{ps}, and the
+    \SI{40.5}{ps} that the edge has after a \SI{10}{cm} round trip on the lossy line. Data:
+    \code{book/scripts/ch09\_channel.py}, which reproduces the dashboard's value.}
+  \label{fig:cn-tdr-study}
+\end{figure}
+
+One detail of \cref{fig:cn-tdr-study}a is not explained by these three effects: the lossy neck-down placed at the
+input reads \SI{59.9}{\ohm}, slightly more than the lossless \SI{59.5}{\ohm}. In the lossy model the characteristic
+impedance is not exactly the static one (the internal inductance raises $L$ by about $0.6\,\%$ at \SI{1}{GHz}, the
+causal dielectric changes $C$ with frequency), and the creep of the lossy section adds its own small slope. We have
+not separated these few tenths of an ohm.
+
+The practical lesson is the classical rule of TDR: a feature shorter than the rise time is under-read, and the
+error grows with the loss in front of it. An engineer who sees \SI{57.9}{\ohm} and needs the true impedance either
+uses a faster edge, compares with a simulation at the same edge (as here), or de-embeds the lead.
+
+\begin{insummary}
+TDR turns the reflection into an impedance profile, $Z_{\mathrm{tdr}} = Z_{\mathrm{ref}}(1 + \rho)/(1 - \rho)$, exact up to
+the first discontinuity, against distance $d = vt/2$; the rise time sets the resolution. The \SI{6}{mm},
+\SI{60}{\ohm} neck-down reads \SI{57.9}{\ohm}: \SI{0.5}{\ohm} lost because its round trip (\SI{71}{ps}) is short for a
+\SI{30}{ps} edge, the rest because \SI{10}{cm} of lossy line slows the edge to \SI{40.5}{ps} and gives it a tail.
+\end{insummary}
+
+%======================================================================================================================
+\section{The pulse response and its cursors}
+\label{sec:cn-pulse}
+
+\subsection{One bit through the channel}
+
+The eye diagram, in the next section, is built from one function: the \emph{pulse response} $p(t)$, the received
+voltage when the transmitter sends a single symbol of unit amplitude, one unit interval (UI) long, between long runs
+of zeros. Our transmitter sends polar NRZ symbols $s_k = \pm\SI{0.5}{V}$ (a swing of \SI{1}{V}) with Gaussian edges of
+10--90\,\% rise time $0.3$\,UI. Because the channel is linear, the received waveform for any bit sequence is a sum of
+shifted pulse responses,
+\begin{equation}
+  y(t) = \sum_k s_k\,p(t - k\,\mathrm{UI}) ,
+  \label{eq:cn-superpose}
+\end{equation}
+so the pulse response contains everything about the channel that matters for the link. It is computed as the inverse
+FFT of $S_{21}(f)$ times the spectrum of the symbol, a rectangle of width UI smoothed by the Gaussian.
+
+\subsection{Cursors}
+
+The receiver samples once per UI. What matters, then, is not the whole curve $p(t)$ but its values one UI apart:
+the \emph{cursors}. The main cursor $c_0$ is the sample at the peak of the pulse, $t_0$; the post-cursors
+$c_1, c_2, \dots$ are the samples one, two, \dots\ UI later, and the pre-cursors $c_{-1}, \dots$ the samples before. By
+\cref{eq:cn-superpose}, the sample of bit $k$ is
+\[
+  y(t_0 + k\,\mathrm{UI}) = s_k\,c_0 + \sum_{i\ne0}s_{k-i}\,c_i :
+\]
+the bit's own contribution, plus a sum of contributions of its neighbours, the \emph{inter-symbol interference} (ISI).
+A channel with only a main cursor is perfect. A lossy channel spreads each pulse over several UI, and the cursors are
+the coefficients that an equaliser must cancel: a feed-forward equaliser at the transmitter mainly acts on pre-cursors,
+a decision-feedback equaliser at the receiver subtracts post-cursors using the bits already decided.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.75\linewidth]{../figures/si_pulse_response.png}
+  \caption{Pulse response of the \SI{20}{cm} channel to one \SI{1}{V} symbol at 16~Gb/s and 32~Gb/s (rise time
+    $0.3$\,UI), against the time from the main cursor in UI; dots: the cursors, one UI apart. Produced by
+    \code{examples/si\_dashboard.py}.}
+  \label{fig:cn-pulse}
+\end{figure}
+
+\Cref{fig:cn-pulse} shows the pulse responses. At 16~Gb/s ($\mathrm{UI} = \SI{62.5}{ps}$) the main cursor is
+\SI{0.759}{V} for a \SI{1}{V} symbol, at $t_0 = \SI{1.227}{ns}$ (the delay of \SI{20}{cm}); the first post-cursor is
+\SI{0.127}{V}, $17\,\%$ of the main cursor, the second \SI{0.035}{V}, and the only significant pre-cursor \SI{0.018}{V}.
+At 32~Gb/s ($\mathrm{UI} = \SI{31.25}{ps}$) the same channel looks much worse in units of UI: the main cursor falls to
+\SI{0.566}{V}, the first post-cursor rises to \SI{0.191}{V} ($34\,\%$), the second to \SI{0.069}{V}, and the pre-cursor to
+\SI{0.052}{V}. The shape explains why. The pulse rises steeply and decays slowly: the high frequencies that make the
+front edge are attenuated, and the long tail is the slowly decaying response of a line whose loss grows with
+frequency. Its cursors decrease slowly: at 32~Gb/s the sixth post-cursor is still \SI{8}{mV}, and the sum of the
+absolute values of all post-cursors beyond the second is larger than the second itself.
+
+\begin{insummary}
+The pulse response $p(t)$ to one symbol determines the received waveform for any bit sequence by superposition. Its
+samples one UI apart, the cursors, measure the inter-symbol interference: at 32~Gb/s the first post-cursor is
+$34\,\%$ of the main cursor (\SI{0.566}{V}), at 16~Gb/s $17\,\%$; the slow tail comes from the frequency-dependent
+loss.
+\end{insummary}
+
+%======================================================================================================================
+\section{The eye diagram}
+\label{sec:cn-eye}
+
+\subsection{Folding a long bit stream}
+
+An eye diagram overlays the received waveform of a long, rich bit sequence, cut into windows of one or two UI
+aligned on the sampling instants. Where the traces leave an open space in the middle, the ``eye'', a threshold
+placed there decides every bit correctly. The size of the opening is the margin left for everything the simulation
+does not include: noise, jitter, crosstalk, reflections from other parts of the board.
+
+The bit sequence must contain the patterns that hurt. We use a pseudo-random binary sequence, PRBS15, generated by a
+15-bit linear-feedback shift register with the feedback polynomial $x^{15} + x^{14} + 1$, that is
+$b_k = b_{k-15}\oplus b_{k-14}$. Because the polynomial is primitive, the register visits all $2^{15} - 1 = 32767$
+non-zero states before repeating, and one period contains every 15-bit pattern except fifteen zeros, including runs of
+up to fifteen identical bits. The waveform is computed by the superposition \eqref{eq:cn-superpose}, a discrete
+convolution of the symbols with the sampled pulse response at 32 samples per UI, and folded into two-UI windows
+centred on the best sampling phase. The best phase is not the peak of the pulse: since the pulse rises fast and
+decays slowly, the widest eye lies slightly ahead of it.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=3.2cm, y=3.6cm]
+    \foreach \a/\b in {0.42/0.42, 0.32/0.32} {
+      \draw[sblue!60, thick] (-1,\a) -- (1,\b); \draw[sblue!60, thick] (-1,-\a) -- (1,-\b);
+    }
+    \foreach \s in {1,-1} {
+      \draw[sblue!60, thick, domain=-1:1, samples=80] plot (\x, {\s*0.37*tanh(6*(\x-0.5))});
+      \draw[sblue!60, thick, domain=-1:1, samples=80] plot (\x, {\s*0.37*tanh(6*(\x+0.5))});
+    }
+    \fill[sred!35, opacity=0.8] (-0.2,0) -- (-0.1,-0.12) -- (0.1,-0.12) -- (0.2,0) -- (0.1,0.12) -- (-0.1,0.12) -- cycle;
+    \draw[sred!80!black, thick] (-0.2,0) -- (-0.1,-0.12) -- (0.1,-0.12) -- (0.2,0) -- (0.1,0.12) -- (-0.1,0.12) -- cycle;
+    \draw[sgray, densely dashed] (0,-0.55) -- (0,0.55); \node[font=\scriptsize, sgray, anchor=south] at (0,0.55) {sampling instant};
+    \draw[{Stealth[length=1.4mm]}-{Stealth[length=1.4mm]}, very thick] (0.04,-0.32) -- (0.04,0.32);
+    \node[font=\scriptsize, anchor=west, fill=white, inner sep=1pt] at (0.06,0.22) {eye height};
+    \draw[{Stealth[length=1.4mm]}-{Stealth[length=1.4mm]}, very thick] (-0.43,0.03) -- (0.43,0.03);
+    \node[font=\scriptsize, fill=white, inner sep=1pt] at (-0.27,0.08) {eye width};
+    \node[font=\scriptsize, sred!80!black, anchor=west] at (0.2,-0.1) {mask};
+    \node[font=\scriptsize, anchor=west] at (1.02,0.42) {$1$ after $1$s};
+    \node[font=\scriptsize, anchor=west] at (1.02,0.32) {isolated $1$};
+    \node[font=\scriptsize, anchor=west] at (1.02,-0.37) {transitions};
+    \draw[->] (-1,-0.62) -- (1.05,-0.62) node[right, font=\scriptsize] {$t$ [UI]};
+    \foreach \x in {-1,-0.5,0,0.5,1} \draw (\x,-0.6) -- (\x,-0.64) node[below, font=\scriptsize] {$\x$};
+  \end{tikzpicture}
+  \caption{Anatomy of an eye diagram (schematic). Traces of a long bit stream are overlaid in windows aligned on the
+    sampling instant. The inner opening is bounded by the worst ``1'' from above and the worst ``0'' from below
+    (inter-symbol interference makes an isolated 1 lower than a 1 after a run of 1s). Eye height: the largest vertical
+    opening; eye width: the range of sampling phases with a positive opening. A mask (hexagon) must contain no trace.}
+  \label{fig:cn-eye-anatomy}
+\end{figure}
+
+\subsection{Eye height and eye width}
+
+At each sampling phase $j$ in the window, the \emph{inner eye opening} is
+\[
+  E(j) = \min_{\text{bits }1}y - \max_{\text{bits }0}y ,
+\]
+the gap between the lowest trace of a ``1'' and the highest trace of a ``0'' (\cref{fig:cn-eye-anatomy}). If $E(j) > 0$,
+any threshold in the gap decides every simulated bit correctly at that phase. The \emph{eye height} is the largest
+$E(j)$, at the best phase; the \emph{eye width} is the length of the interval of phases around it where $E(j) > 0$,
+counted in steps of $1/32$\,UI. These are worst cases over the simulated bits, without noise or jitter; they are not
+the statistical contours at a bit-error rate of $10^{-12}$ that a full link analysis gives, and they are only as
+pessimistic as the bit pattern is rich.
+
+\subsection{The worst case over all sequences: peak distortion}
+
+How rich is rich enough? The cursors answer exactly. A ``1'' sampled at phase $j$ gives $y = A\,c_0 + \sum_{i\ne0}s_{k-i}c_i$
+with $A = \SI{0.5}{V}$ and each neighbour $s_{k-i} = \pm A$. The worst neighbours choose the sign of each term to
+lower $y$: $s_{k-i} = -A\operatorname{sign}(c_i)$, which gives $y = A(c_0 - \sum_{i\ne0}\abs{c_i})$. A ``0'' is worst
+symmetrically, at $-A(c_0 - \sum\abs{c_i})$. The smallest possible opening over all bit sequences is therefore
+\begin{equation}
+  E_{\mathrm{pda}}(j) = 2A\Bigl(c_0 - \sum_{i\ne0}\abs{c_i}\Bigr) ,
+  \label{eq:cn-pda}
+\end{equation}
+with the cursors taken at phase $j$. This is \emph{peak-distortion analysis} \parencite{Casper2002}. Since the
+simulated sequence is one of all sequences, $E(j)\ge E_{\mathrm{pda}}(j)$ at every phase, exactly; check 15 verifies
+this relation. A PRBS reaches the bound only if it contains the worst pattern for the cursors that matter.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.49\linewidth]{../figures/si_eye_16G.png}\hfill
+  \includegraphics[width=0.49\linewidth]{../figures/si_eye_32G.png}
+  \caption{Eye diagrams of the \SI{20}{cm} channel, PRBS15, no equalisation, swing \SI{1}{V}: 16~Gb/s (left) and
+    32~Gb/s (right). The colour is the density of traces (logarithmic); dashed: the peak-distortion worst case
+    \eqref{eq:cn-pda}; pink: an illustrative hexagonal mask (\SI{0.4}{UI} wide, flat top \SI{0.2}{UI}, \SI{100}{mV}
+    high, chosen for the illustration and not taken from a standard). Produced by \code{examples/si\_dashboard.py}.}
+  \label{fig:cn-eyes}
+\end{figure}
+
+\subsection{Reading the eyes of the channel}
+
+\Cref{fig:cn-eyes} shows the two eyes. At 16~Gb/s the eye is wide open: \SI{531}{mV} high (of the \SI{1}{V} swing) and
+$0.875$\,UI wide; the peak-distortion bound is \SI{518}{mV} and the same width, so PRBS15 comes within \SI{13}{mV} of
+the true worst case. At 32~Gb/s the eye has nearly closed: \SI{156}{mV} and $0.56$\,UI, with a worst case of
+\SI{133}{mV} and $0.50$\,UI. The cursors of the previous section explain the numbers: at 32~Gb/s, $c_0 = \SI{0.566}{V}$
+and the sum of the absolute values of the other cursors is \SI{0.43}{V}, which leaves $0.566 - 0.43\approx\SI{0.13}{V}$
+by \cref{eq:cn-pda}. The long tail matters: the cursors from the third on contribute \SI{0.12}{V} of that sum. Without
+equalisation, a 32~Gb/s receiver on this channel would have little margin for noise and jitter; with the insertion loss
+of \SI{10.2}{dB} at Nyquist, a few taps of equalisation would reopen the eye, which is how such links are designed.
+
+\subsection{The mask test}
+
+Specifications often express the required margin as a \emph{mask}: a polygon, centred on the sampling instant, that
+no trace may enter. Our illustrative mask is the classical hexagon (\cref{fig:cn-eye-anatomy}). Testing it is a
+small computational-geometry problem. For a convex polygon with vertices $\vec p_k$ listed counter-clockwise, a point
+$\vec x$ is strictly inside if and only if it lies to the left of every edge, that is
+\[
+  (\vec p_{k+1} - \vec p_k)\times(\vec x - \vec p_k) > 0\quad\text{for every } k ,
+\]
+with $\times$ the scalar cross product of plane vectors. Every sample of every trace is tested. The \emph{mask margin}
+is the largest factor by which the mask can be scaled about its centre without a violation, found by bisection; a
+margin above one passes. Both eyes pass, with margins $1.88$ at 16~Gb/s and $1.19$ at 32~Gb/s. Samples are tested,
+not the continuous traces; with 32 samples per UI a trace can cut a mask corner between samples by at most its slope
+times half a sample.
+
+\begin{insummary}
+The eye overlays a PRBS15 waveform folded on the sampling instant. Eye height and width are worst cases over the
+simulated bits; peak-distortion analysis, $E_{\mathrm{pda}} = 2A(c_0 - \sum_{i\ne0}\abs{c_i})$, gives the worst case over
+all sequences, a lower bound of the simulated eye. The channel: \SI{531}{mV}$\,\times0.88$\,UI at 16~Gb/s,
+\SI{156}{mV}$\,\times0.56$\,UI at 32~Gb/s (worst case \SI{133}{mV}); the illustrative mask passes with margins $1.88$ and
+$1.19$.
+\end{insummary}
+
+%======================================================================================================================
+\section{Crosstalk}
+\label{sec:cn-xtalk}
+
+\subsection{The set-up}
+
+Boards are crowded: a trace rarely runs alone. We place a second \SI{50}{\ohm} trace parallel to the first over
+\SI{10}{cm}, at an edge-to-edge spacing $s = h$ and, for comparison, at $s = 3h$, the usual routing rule for
+single-ended traces (\cref{fig:cn-xtalk-geom}). The \emph{aggressor} (line 1) is driven at port 1 with a \SI{1}{V}
+step of \SI{30}{ps} (20--80\,\%); the \emph{victim} (line 2) is quiet; all four ports are terminated in \SI{50}{\ohm}.
+The near-end crosstalk (NEXT) is the voltage at port 2, the far-end crosstalk (FEXT) the voltage at port 4; in the
+frequency domain they are $S_{21}$ and $S_{41}$.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.42\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=1.0]
+      \fill[substrate] (-2.6,0) rectangle (2.6,0.8);
+      \fill[conductor] (-2.6,-0.1) rectangle (2.6,0);
+      \fill[conductor] (-1.6,0.8) rectangle (-0.4,0.9);
+      \fill[conductor] (0.4,0.8) rectangle (1.6,0.9);
+      \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-0.4,1.15) -- node[above, font=\scriptsize] {$s$} (0.4,1.15);
+      \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-1.6,1.15) -- node[above, font=\scriptsize] {$w_{50}$} (-0.4,1.15);
+      \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-2.3,0) -- node[left, font=\scriptsize] {$h$} (-2.3,0.8);
+      \node[font=\scriptsize] at (-1,0.45) {line 1};
+      \node[font=\scriptsize] at (1,0.45) {line 2};
+    \end{tikzpicture}
+    \caption{Cross-section, $s = h$ or $3h$.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.55\linewidth}
+    \centering
+    \begin{tikzpicture}[x=1cm, y=1cm]
+      \draw[thick] (0,1) -- (5,1); \draw[thick] (0,0) -- (5,0);
+      \foreach \x/\y in {5/1, 5/0, 0/0} \draw[thick, fill=sgray!25] (\x-0.1,\y-0.15) rectangle (\x+0.1,\y+0.15);
+      \draw[thick, fill=white] (-0.3,0.85) rectangle (0,1.15); \node[font=\tiny] at (-0.15,1) {$\sim$};
+      \node[font=\scriptsize, anchor=east] at (-0.35,1) {port 1}; \node[font=\scriptsize, anchor=east] at (-0.15,0) {port 2};
+      \node[font=\scriptsize, anchor=west] at (5.15,1) {port 3}; \node[font=\scriptsize, anchor=west] at (5.15,0) {port 4};
+      \node[font=\scriptsize] at (2.5,1.25) {aggressor}; \node[font=\scriptsize] at (2.5,0.25) {victim};
+      \draw[-{Stealth[length=1.5mm]}, sgreen!70!black, thick] (1.8,-0.35) -- node[below, font=\scriptsize] {NEXT $= S_{21}$} (0.3,-0.35);
+      \draw[-{Stealth[length=1.5mm]}, sorange!90!black, thick] (3.2,-0.35) -- node[below, font=\scriptsize] {FEXT $= S_{41}$} (4.7,-0.35);
+      \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (0,1.6) -- node[above, font=\scriptsize] {$\ell = \SI{10}{cm}$} (5,1.6);
+    \end{tikzpicture}
+    \caption{Ports and terminations (\SI{50}{\ohm}, grey).}
+  \end{subfigure}
+  \caption{The crosstalk set-up: two \SI{50}{\ohm} traces ($w_{50} = \SI{0.918}{mm}$) on the FR-4 substrate, coupled over
+    \SI{10}{cm}. The aggressor is driven at port 1; the victim's near and far ends are ports 2 and 4.}
+  \label{fig:cn-xtalk-geom}
+\end{figure}
+
+\subsection{The classical formulas, recalled}
+
+\Cref{ch:tlines} derived the weak-coupling results. Write the coupling through the mutual capacitance and the mutual
+inductance as two coefficients,
+\[
+  k_C = -\frac{C_{12}}{C_{11}}, \qquad k_L = \frac{L_{12}}{L_{11}} ,
+\]
+both computed from the $2\times2$ matrices of the static solver. The near end of the victim sees a plateau
+\[
+  V_{\mathrm{NE}} = K_b\bigl[u(t) - u(t - 2T_D)\bigr], \qquad K_b = \frac{k_L + k_C}{4} ,
+\]
+which starts with the launch and lasts a round trip $2T_D$ ($T_D$ the delay of the coupled length): every slice of
+the line sends back a little signal. The far end sees a pulse that travels with the edge and grows with the coupled
+length,
+\begin{equation}
+  V_{\mathrm{FE}}(t) = -\frac{k_L - k_C}{2v}\,\ell\,\frac{\dd u}{\dd t}(t - T_D) ,
+  \label{eq:cn-fext}
+\end{equation}
+negative for a microstrip ($k_L > k_C$, because part of the electric field is in air) and zero in a homogeneous
+dielectric. Both formulas assume weak coupling, no loss, and matched terminations.
+
+\subsection{What the channel's solvers give}
+
+The static solves of the two pairs give $k_L = 0.177$, $k_C = 0.087$ at $s = h$, and $k_L = 0.060$, $k_C = 0.016$ at
+$s = 3h$. \Cref{fig:cn-xtalk} shows the victim's voltages computed from the full four-port S-matrix of the lossy
+coupled line (\code{tline} with the eddy-current internal impedance and the causal dielectric).
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.49\linewidth]{../figures/si_crosstalk_time.png}\hfill
+  \includegraphics[width=0.49\linewidth]{../figures/si_crosstalk_freq.png}
+  \caption{Crosstalk between two \SI{50}{\ohm} traces coupled over \SI{10}{cm}, at spacings $s = h$ (solid) and $s = 3h$
+    (dashed), all ports on \SI{50}{\ohm}. Left: victim voltages for a \SI{1}{V}, \SI{30}{ps} step on the aggressor
+    (near end: plateaus of \SI{66}{mV} and \SI{19}{mV}; far end: pulses of \SI{-362}{mV} and \SI{-214}{mV}). Right:
+    NEXT $=\abs{S_{21}}$ and FEXT $=\abs{S_{41}}$; vertical lines: the Nyquist frequencies of 16 and 32~Gb/s.
+    Produced by \code{examples/si\_dashboard.py}.}
+  \label{fig:cn-xtalk}
+\end{figure}
+
+The near-end crosstalk is exactly as predicted. At $s = h$ the plateau is \SI{66.2}{mV} per volt, against
+$K_b = (0.177 + 0.087)/4 = \SI{66.0}{mV/V}$; at $s = 3h$, \SI{18.9}{mV/V} against \SI{18.9}{mV/V}. It lasts $2T_D =
+\SI{1.2}{ns}$, and tripling the spacing divides it by 3.5.
+
+The far-end crosstalk is not. At $s = h$ the computed pulse reaches \SI{-362}{mV/V}, whereas \cref{eq:cn-fext} predicts
+\SI{-606}{mV/V}: the formula overestimates by $67\,\%$. At $s = 3h$ it predicts \SI{-297}{mV/V} for a computed
+\SI{-214}{mV/V}. Note also the sizes: the far-end crosstalk is five times the near-end one at $s = h$, and spacing
+helps it much less (only by a factor 1.7), because it is driven by the \emph{difference} $k_L - k_C$, which falls
+more slowly than the sum.
+
+\subsection{Where the classical far-end formula fails}
+
+Two of the formula's assumptions fail here, and \cref{fig:cn-fext} separates them. The exact result for a matched,
+lossless symmetric pair, derived in \cref{ch:tlines} from the even and odd modes, is
+\[
+  V_{\mathrm{FE}}(t) = \tfrac12\bigl[u(t - T_e) - u(t - T_o)\bigr] ,
+\]
+the difference of the step arriving with the even mode (delay $T_e$) and with the odd mode (delay $T_o$).
+\Cref{eq:cn-fext} is its first-order expansion in $T_o - T_e$, valid when the two arrivals are much closer than the
+width of the edge. At $s = h$ the static matrices give $T_e = \SI{624.9}{ps}$ and $T_o = \SI{569.8}{ps}$: the two
+arrivals are \SI{55}{ps} apart, three times the edge's $\sigma = \SI{17.8}{ps}$. The expansion of a difference of two
+edges into a derivative is then far off: the exact formula gives \SI{-437}{mV/V}, the classical one \SI{-606}{mV/V}.
+This is a failure of the weak-coupling assumption, but in a specific sense: the coupling ($k\approx0.1$) is weak for
+the near end, while for the far end what matters is $\ell(k_L - k_C)/v$ compared with the rise time, a product that
+grows with length.
+
+The second cause is loss. The same pair without loss, on \SI{50}{\ohm} ports, gives \SI{-435}{mV/V}, within $0.6\,\%$ of
+the exact matched formula (the \SI{50}{\ohm} terminations are not the modal impedances $Z_e = \SI{56.1}{\ohm}$,
+$Z_o = \SI{43.0}{\ohm}$, but this matters little). Adding the conductor and dielectric loss brings the peak down to
+\SI{-362}{mV/V}: the edge slows as it travels, and the far-end pulse, which is the difference of two slowed edges, is
+lower and wider. At $s = 3h$ the arrivals are \SI{27}{ps} apart, the exact lossless value is \SI{-272}{mV/V}, and the
+loss brings it to \SI{-214}{mV/V}.
+
+\begin{figure}[!htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.72\linewidth, height=0.44\linewidth, xlabel={time [\si{ns}]},
+        ylabel={far-end voltage [mV per V]}, xmin=0.45, xmax=0.75, ymin=-650, ymax=50,
+        legend cell align=left, legend columns=2, legend style={font=\scriptsize, at={(0.5,-0.22)}, anchor=north}]
+      \addplot[sgray, densely dashed, thick] table[x=t, y=classical] {../figures/data/ch09_fext.dat};
+      \addlegendentry{classical formula \eqref{eq:cn-fext}}
+      \addplot[sred, thick] table[x=t, y=evenodd] {../figures/data/ch09_fext.dat};
+      \addlegendentry{exact, matched lossless: $\tfrac12[u(t - T_e) - u(t - T_o)]$}
+      \addplot[sgreen!70!black, densely dotted, very thick] table[x=t, y=lossless] {../figures/data/ch09_fext.dat};
+      \addlegendentry{lossless pair, \SI{50}{\ohm} ports}
+      \addplot[sblue, very thick] table[x=t, y=lossy] {../figures/data/ch09_fext.dat};
+      \addlegendentry{lossy pair (dashboard)}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Far-end crosstalk of the two \SI{50}{\ohm} traces at $s = h$, \SI{10}{cm}, \SI{30}{ps} step. The classical formula
+    is the derivative approximation of the even/odd result and fails because the two modes arrive \SI{55}{ps} apart,
+    more than the edge's width; loss lowers the pulse further. Data: \code{book/scripts/ch09\_channel.py}.}
+  \label{fig:cn-fext}
+\end{figure}
+
+The frequency domain (\cref{fig:cn-xtalk}, right) tells the same story more dramatically. In the matched lossless
+pair, the even/odd result gives $\abs{S_{41}} = \abs{\sin(\omega(T_e - T_o)/2)}$: the far-end crosstalk grows linearly
+with frequency only while $\omega\abs{T_e - T_o}\ll1$, and at $f = 1/(2\abs{T_e - T_o}) = \SI{9}{GHz}$ the whole
+signal has moved to the victim. The two traces at $s = h$ behave as a directional coupler: at \SI{8}{GHz} the computed
+FEXT is \SI{-2.8}{dB}, larger than many a designer would expect from two traces a substrate thickness apart, and the
+transfer returns to the aggressor near $1/\abs{T_e - T_o}\approx\SI{18}{GHz}$, the notch at \SI{18.7}{GHz} in the
+figure (loss and the \SI{50}{\ohm} terminations shift it slightly). The
+near-end crosstalk, by contrast, stays below $2K_b = 0.13$ (\SI{-17.6}{dB}): $K_b(1 - \ee^{-2\jj\omega T_D})$ oscillates
+with period $1/(2T_D)\approx\SI{0.8}{GHz}$ and does not grow. For a link, this
+means that a long parallel run of microstrips at close spacing is dominated by far-end crosstalk, and that the
+remedies are spacing, shorter parallel runs, or stripline, where $k_L = k_C$.
+
+\begin{insummary}
+Near-end crosstalk is a plateau $K_b = (k_L + k_C)/4$ lasting $2T_D$: \SI{66}{mV/V} at $s = h$, exactly as computed.
+Far-end crosstalk is a pulse driven by $k_L - k_C$ and the coupled length: the classical formula predicts
+\SI{-606}{mV/V}, the channel gives \SI{-362}{mV/V}, because the even and odd modes arrive \SI{55}{ps} apart (more than the
+edge; exact lossless value \SI{-437}{mV/V}) and loss slows the edge. In frequency the far-end transfer saturates at
+$\abs{\sin(\omega\Delta T/2)}$, full transfer near \SI{9}{GHz}.
+\end{insummary}
+
+%======================================================================================================================
+\section{Mixed-mode S-parameters and skew}
+\label{sec:cn-mixed}
+
+\subsection{Differential signalling}
+
+Fast links are differential: the transmitter drives two traces with opposite voltages, and the receiver looks at
+their difference. Noise that couples equally into both traces, from the ground or from a distant aggressor, cancels
+in the difference. The natural description of a pair is then not the four single-ended ports but a differential and a
+common wave at each end. With the port numbering of \cref{fig:cn-xtalk-geom} (ports 1, 2 at the near end, 3, 4 at the
+far end) and the same reference $R$ at every port, define at each end
+\[
+  a_d = \frac{a_1 - a_2}{\sqrt2}, \qquad a_c = \frac{a_1 + a_2}{\sqrt2} ,
+\]
+and the same for the outgoing waves and for the far end. The change of variables is an orthogonal matrix $\Mat M$,
+so the mixed-mode S-matrix is
+\[
+  \Mat S_{\mathrm{mm}} = \Mat M\,\Mat S\,\Mat M^\T =
+  \begin{pmatrix} \Mat S_{dd} & \Mat S_{dc}\\ \Mat S_{cd} & \Mat S_{cc}\end{pmatrix} ,
+\]
+with $2\times2$ blocks over (near, far) \parencite{BockelmanEisenstadt1995}. Since $\Mat M$ is orthogonal, power
+is preserved: the differential waves see a reference of $2R = \SI{100}{\ohm}$, the common ones $R/2 = \SI{25}{\ohm}$.
+The entries engineers read are $S_{dd21}$ (differential insertion loss), $S_{dd11}$ (differential return loss) and
+$S_{cd21}$, the conversion of a differential drive into a common-mode wave at the far end: common-mode signals radiate
+and are not rejected by a receiver with imperfect balance, so $S_{cd21}$ is a noise and emission risk.
+
+\subsection{The pair of the channel}
+
+The pair is two strips of width $w = h$ with gap $s = h$ (\SI{0.5}{mm} each), \SI{10}{cm} long. The static solve gives
+$Z_e = \SI{78.6}{\ohm}$ and $Z_o = \SI{57.5}{\ohm}$, so $Z_{\mathrm{diff}} = 2Z_o = \SI{115}{\ohm}$: a little high for a
+\SI{100}{\ohm} target (\cref{ch:static} showed that $s\approx0.37h$ would be needed at this width). \Cref{fig:cn-mixed}
+shows the mixed-mode parameters. The differential insertion loss is \SI{2.4}{dB} at \SI{8}{GHz} and \SI{4.6}{dB} at
+\SI{16}{GHz}. The differential return loss oscillates between deep notches and peaks of about \SI{-17}{dB}: the
+\SI{115}{\ohm} pair reflects $\Gamma_d = 15/215 = 0.07$ at each end on the \SI{100}{\ohm} reference, and the two
+reflections interfere with a period set by the pair's delay, the same mechanism as the neck-down's return loss.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.75\linewidth]{../figures/si_mixed_mode.png}
+  \caption{Mixed-mode S-parameters of the \SI{10}{cm} differential pair ($w = s = h = \SI{0.5}{mm}$,
+    $Z_{\mathrm{diff}} = \SI{115}{\ohm}$): differential insertion loss $S_{dd21}$, differential return loss $S_{dd11}$ on
+    \SI{100}{\ohm}, and the mode conversion $S_{cd21}$ caused by a \SI{2}{mm} length mismatch of one leg. Without the
+    mismatch $\abs{S_{cd21}}\le4\times10^{-5}$. Produced by \code{examples/si\_dashboard.py}.}
+  \label{fig:cn-mixed}
+\end{figure}
+
+\subsection{Skew and mode conversion}
+
+A geometrically symmetric pair does not convert: the even and odd modes are its eigenmodes, the differential drive
+excites only the odd mode, and $S_{cd} = 0$. The computed $\abs{S_{cd21}}$ without skew is $4\times10^{-5}$, not
+zero to round-off, because the two strips are meshed by an unstructured mesher and the computed capacitance matrix is
+symmetric between the strips only to discretisation accuracy ($C_{11}$ and $C_{22}$ differ by $1.3\times10^{-5}$
+relative).
+
+Real layouts are rarely symmetric: one leg of a pair is often longer, by a bend or a pin escape. We model a
+\emph{skew} of $\Delta\ell = \SI{2}{mm}$ by adding \SI{2}{mm} of isolated line to one leg after the coupled section. To
+see what it does, follow a differential wave: at the end of the pair, the legs carry $x$ and $-x$ (the odd mode), and
+then leg 2 is delayed by the extra line, $-x\,\ee^{-\gamma\Delta\ell}$. The differential and common waves at the far
+end are
+\[
+  b_d\propto\frac{x + x\ee^{-\gamma\Delta\ell}}{\sqrt2}, \qquad b_c\propto\frac{x - x\ee^{-\gamma\Delta\ell}}{\sqrt2} ,
+\]
+so, with $S_{\mathrm{odd}}$ the transmission of the pair's odd mode,
+\[
+  \abs{S_{cd21}}\approx\abs{S_{\mathrm{odd}}}\,\abs{\sin(\beta\Delta\ell/2)}, \qquad
+  \abs{S_{dd21}}\approx\abs{S_{\mathrm{odd}}}\,\abs{\cos(\beta\Delta\ell/2)}
+\]
+for a low-loss extra section. At \SI{16}{GHz}, $\beta\Delta\ell/2 = 0.58$ rad and the estimate gives
+$\abs{S_{cd21}} = \SI{-9.8}{dB}$, against \SI{-10.1}{dB} computed; at \SI{8}{GHz}, \SI{-13.3}{dB} against \SI{-13.5}{dB}.
+The same mismatch costs \SI{1.6}{dB} of differential signal at \SI{16}{GHz} ($S_{dd21}$ drops from \SI{-4.6}{dB} to
+\SI{-6.2}{dB}). In time, \SI{2}{mm} is \SI{11.6}{ps}: $0.19$\,UI at 16~Gb/s and $0.37$\,UI at 32~Gb/s. This is why
+pair-length matching to a fraction of a millimetre is a standard layout rule.
+
+\begin{insummary}
+Mixed-mode S-parameters, $\Mat S_{\mathrm{mm}} = \Mat M\Mat S\Mat M^\T$ with $a_{d,c} = (a_1\mp a_2)/\sqrt2$, describe a
+pair by differential and common waves. The \SI{115}{\ohm} pair loses \SI{4.6}{dB} at \SI{16}{GHz}. A symmetric pair
+does not convert; a skew $\Delta\ell$ converts $\abs{S_{cd21}}\approx\abs{S_{\mathrm{odd}}}\abs{\sin(\beta\Delta\ell/2)}$,
+\SI{-10}{dB} at \SI{16}{GHz} for \SI{2}{mm}.
+\end{insummary}
+
+%======================================================================================================================
+\section{A map of the code}
+\label{sec:cn-code}
+
+The chapter uses three post-processing modules written for the project (no code reused), on top of the solvers of
+the previous chapters. \Cref{tab:cn-code} maps the steps to the code; the line model \code{tline} is described in
+\cref{tab:tl-code} of \cref{ch:tlines}.
+
+\begin{table}[!htb]
+  \centering
+  \caption{Where each step of the chapter lives (package \code{sifem}, scripts of the repository).}
+  \label{tab:cn-code}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.40\linewidth}X@{}}
+    \toprule
+    Function or script & Role\\
+    \midrule
+    \code{rlgc\_static.rlgc\_static}, \code{mesh2d.microstrip} & static $C$, $C_0$, $L$, $G$ of the thick strip; the
+      secant iteration on the width is in the dashboard script (\cref{sec:cn-width})\\
+    \code{eddy.EddySolver}, \code{rl\_sweep}, \code{rlgc\_table} & $R(f)$, $L(f)$ of the strip over a copper ground
+      (\cref{sec:cn-rlgc})\\
+    \code{tline.djordjevic\_sarkar}, \code{microstrip\_zy} & causal $\varepsilon_c(f)$ and $Y(f)$ of
+      \cref{eq:cn-Yf}; $Z(f)$ with any internal impedance\\
+    \code{tline.line\_s}, \code{cascade}, \code{to\_mixed\_mode} & S-matrix of a section, star product,
+      mixed-mode S\\
+    \code{microstrip3d.Geometry}, \code{static\_rlgc}, \code{fullwave\_line}, \code{sweep\_3d}, \code{modal\_to\_ref} &
+      the boxed line of check 9: models (B), (C), (A), and the change of reference \eqref{eq:cn-Z}\\
+    \code{sparams.sigma\_max}, \code{reciprocity\_error} & passivity and reciprocity tests (check 10)\\
+    \code{channel.bit\_grid}, \code{step\_response}, \code{pulse\_response} & uniform grids, exact step integration,
+      pulse response\\
+    \code{channel.prbs}, \code{simulate\_eye}, \code{eye\_metrics}, \code{peak\_distortion\_eye} & PRBS by LFSR,
+      folding, eye height and width, \cref{eq:cn-pda}\\
+    \code{si\_metrics.edge\_sigma}, \code{step\_with\_edge}, \code{tdr}, \code{rise\_time\_measured} & Gaussian edge,
+      oversampled step responses, \cref{eq:cn-ztdr}, rise and delay measurements\\
+    \code{si\_metrics.hexagon\_mask}, \code{mask\_violations}, \code{mask\_margin}, \code{il\_budget} & mask test,
+      illustrative limit lines\\
+    \code{si\_metrics.classical\_crosstalk}, \code{crosstalk\_time}, \code{mixed\_mode} & $k_L$, $k_C$, $K_b$,
+      \cref{eq:cn-fext}, victim voltages, named mixed-mode entries\\
+    \code{examples/si\_dashboard.py} & the channel of this chapter and the figures \code{figures/si\_*.png}\\
+    \code{checks/check\_09}, \code{10}, \code{14}, \code{15}, \code{21} & the checks of \cref{sec:cn-verification}\\
+    \code{book/scripts/ch09\_*.py} & data of the pgfplots figures and the numbers of the text\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The dashboard runs in a few minutes on the desktop under a \SI{3}{GB} memory cap; most of the time goes into the
+eddy-current sweep. Check 9, by contrast, takes about two hours at \SI{3.8}{GB}: the finest three-dimensional level
+has a sparse LU factor with $2\times10^8$ entries, and each of the twenty frequencies needs its own factorisation.
+
+\begin{insummary}
+\code{channel} (grids, pulse response, PRBS, eye, peak distortion) and \code{si\_metrics} (edge, TDR, mask, crosstalk,
+mixed mode) turn S-parameters into the designer's figures; \code{microstrip3d} assembles check 9 from the verified
+solvers; \code{examples/si\_dashboard.py} is the whole chapter in one script.
+\end{insummary}
+
+%======================================================================================================================
+\section{Verification}
+\label{sec:cn-verification}
+
+Five checks cover this chapter. Two test the post-processing against closed forms (checks 15 and 21), one the line
+model (check 14, \cref{ch:tlines}), and two the three-dimensional microstrip (checks 9 and 10). As everywhere in the
+book, the targets were written into the scripts before their first run and were never loosened; failures are kept
+with their diagnosis.
+
+\subsection{Check 14: the line model}
+
+The line model, on which every figure of this chapter rests, was verified in \cref{ch:tlines}: a matched lossless line,
+the quarter-wave transformer, three independent routes to the S-matrix (own, chain matrix, scikit-rf), the cascade
+of two lengths, the even/odd modes against the coupled four-port, and reference-plane shifts, all to
+$3.5\times10^{-14}$ against a target of $10^{-12}$; the error of the low-loss formula equals its derived value
+$(a - b)^2/8$ to $4.5\times10^{-5}$, with order $2.000$. All 21 lines pass.
+
+\subsection{Check 15: from \texorpdfstring{$S_{21}$}{S21} to the eye}
+
+Check 15 tests the module \code{channel} on cases with exact answers (\cref{tab:cn-check15}). The PRBS generators must
+have the right period and the run-length statistics of maximal-length sequences. The inverse FFT must satisfy the
+discrete Parseval identity, and its normalisation the continuous energy of an RC low-pass, $H = 1/(1 + \jj\omega\tau)$.
+The step response of the RC low-pass must approach $1 - \ee^{-t/\tau}$ with the predicted band-limitation error
+$\Delta t/(\pi^2\tau)$ and order one. An ideal delay must reproduce the transmitted waveform exactly and give a fully open
+eye. And the simulated eye must lie above the peak-distortion bound at every phase.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Check 15: the time-domain channel. All 17 lines pass.}
+  \label{tab:cn-check15}
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xll@{}}
+    \toprule
+    & Test (reference) & Target & Observed\\
+    \midrule
+    15.1--2 & PRBS7, PRBS15: period, run-length table, number of ones & exact & exact\\
+    15.3 & discrete Parseval, random spectrum & $10^{-12}$ & $0$\\
+    15.4 & RC low-pass energy, $(1/\pi\tau)\arctan(2\pi f_{\max}\tau)$ & $10^{-8}$ & $2.7\times10^{-11}$\\
+    15.5 & RC step: max error; error at $t = 0$ vs $\Delta t/(\pi^2\tau)$; order & $3\times10^{-3}$; $10\,\%$; $1\pm0.1$ & $2.03\times10^{-3}$; $1.4\times10^{-5}$; $1.000$\\
+    15.6 & the same through resampled data from \SI{100}{MHz} & $4\times10^{-3}$ & $2.02\times10^{-3}$\\
+    15.7 & ideal delay: waveform; eye height; eye width & \SI{1e-9}{V}; $10^{-3}$; $1 - \Delta t$ & \SI{2.7e-13}{V}; $3.9\times10^{-5}$; \SI{1}{UI}\\
+    15.8 & simulated eye $\ge$ peak-distortion eye (PRBS7, PRBS15) & $\ge0$ & $+\SI{17}{mV}$, $+\SI{7.3}{mV}$\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Sub-check 15.4 failed on its first run, with a relative error of $4.07\times10^{-7}$ against $10^{-8}$. The error was
+in the reference, and finding it taught something about the code. A real sequence of $N = 2K$ samples has a real
+Nyquist coefficient: the inverse real FFT keeps only $\Real H_K$ and silently drops $\Imag H_K$. The discrete energy
+therefore lacks the term $\Delta f\,(\Imag H_K)^2$, which for the RC low-pass, computed by hand, is $4.069\times10^{-7}$ of
+the energy: the observed error, to all printed digits. The reference now subtracts this term; the target was not
+changed, and the uncorrected comparison is still printed. For the eye diagrams the effect is harmless, because the
+transmitted spectrum is negligible at the Nyquist frequency of the grid, as sampling requires anyway.
+
+\subsection{Check 21: the metrics of the dashboard}
+
+Check 21 tests \code{si\_metrics} against closed forms, on lossless lines built with \code{tline} from explicit $L$ and
+$C$ so that the reference values are exact (\cref{tab:cn-check21}, \cref{fig:cn-check21}). The TDR of a matched line
+must be \SI{50}{\ohm}; behind an impedance step it must read the impedance of the step; the delays must be $2\ell/v$;
+the measured rise time of a reflected edge must equal the launched one; and the creep of a lossy line must follow
+$(R/L - G/C)t/4$. The mask test must count points correctly, pass an ideal channel and fail a closed eye. The near-
+and far-end crosstalk of a weakly coupled pair ($k_L = 0.02$, $k_C = 0.01$) must match the classical formulas in time
+and in frequency with errors that shrink with the coupling.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Check 21: SI metrics (21 lines, all pass).}
+  \label{tab:cn-check21}
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xll@{}}
+    \toprule
+    & Test (reference) & Target & Observed\\
+    \midrule
+    21.1 & TDR of a matched line: \SI{50}{\ohm} & \SI{1e-9}{\ohm} & $0$\\
+    21.2 & plateau behind a step to \SI{75}{\ohm} and \SI{40}{\ohm} & $10^{-6}$ & $4\times10^{-16}$\\
+    21.3 & delay of the first edge; round trip in a \SI{3}{cm} section ($2\ell/v$) & \SI{0.1}{ps} & \SI{2.4e-3}{ps}, \SI{1.8e-3}{ps}\\
+    21.4 & measured rise time, 20--80 and 10--90\,\% (\SI{30}{ps}) & $10^{-3}$ & $1.5\times10^{-4}$, $3.4\times10^{-4}$\\
+    21.5 & creep of a lossy line, $(R/L - G/C)t/4$ & $1\,\%$ & $0.67\,\%$\\
+    21.6--8 & mask: point count; ideal channel passes; RC eye fails & exact & 4; 0 violations; 3103\\
+    21.9--10 & NEXT, FEXT in time, weak coupling & $5\,\%$ & $1.9\,\%$, $0.6\,\%$\\
+    21.11 & NEXT, FEXT in frequency, \SIrange{0}{10}{GHz} & $5\,\%$ & $4.4\,\%$, $0.9\,\%$\\
+    21.12 & errors when $k_L$, $k_C$ are halved (ratio) & $\le0.6$ & $0.25$\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\linewidth]{../figures/si_check21.png}
+  \caption{Check 21. Top: TDR of impedance steps and of a \SI{3}{cm} section; creep of a lossy line on its first-order
+    law; an ideal channel passes the mask. Bottom: a closed eye (RC low-pass, $\tau = \SI{2}{UI}$) fails it; near- and
+    far-end crosstalk of a weakly coupled pair, computed from the four-port S-matrix, on the classical formulas, in time
+    and in frequency. Produced by \code{checks/check\_21\_si\_metrics.py}.}
+  \label{fig:cn-check21}
+\end{figure}
+
+Sub-check 21.4 failed on its first run: the measured rise times were \SI{30.29}{ps} and \SI{30.66}{ps} instead of
+\SI{30}{ps}. The crossings of the 20 and \SI{80}{\%} levels were read by linear interpolation between samples
+$\Delta t = \SI{5}{ps}$ apart, that is $0.28\sigma$. Linear interpolation is exact to third order at the inflection
+point of the edge (the \SI{50}{\%} level, used for the delays of 21.3), but away from it the error is second order,
+about $(\Delta t^2/8)\abs{u''/u'}$ per crossing, \SI{0.15}{ps} at the 20 and \SI{80}{\%} points: the size observed.
+The fix evaluates the band-limited waveform eight times more densely by zero-padding its spectrum (an exact
+trigonometric interpolation, since the edge spectrum is negligible at the old $f_{\max}$), which should divide the error
+by 64; it did, and the target was not changed.
+
+Sub-check 21.12 gave a pleasant surprise. Its target asked only that the errors of the weak-coupling formulas halve
+when the coupling is halved (an $\Order(k)$ error). They fell by a factor four. The reason is a symmetry: changing the
+sign of $(k_L, k_C)$ exchanges the even and odd modes, and the near- and far-end voltages are differences of the two
+modes' responses, hence odd functions of $k$. There is no $k^2$ term, and the first neglected term is $k^3$, a relative
+error $\Order(k^2)$.
+
+\subsection{Check 9: the three-dimensional microstrip}
+
+\Cref{tab:cn-check9} lists the ten sub-checks of check 9, of which five pass. The headline results were discussed in
+\cref{sec:cn-3d}: the three-dimensional solve agrees with the full-wave line model to \SI{0.0019}{dB} (9.2) and
+$1.6\times10^{-2}$ in complex $S_{21}$ (9.3), and two independent two-dimensional solvers, the static and the
+full-wave, agree to $1.6\times10^{-4}$ at \SI{1}{GHz} where the dispersion is negligible (9.9).
+
+\begin{table}[t]
+  \centering\small
+  \caption{Check 9: \SI{20}{mm} boxed microstrip, three-dimensional FEM (finest of three levels) against the line models,
+    \SIrange{1}{20}{GHz}. Five of ten sub-checks pass.}
+  \label{tab:cn-check9}
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xlll@{}}
+    \toprule
+    & Quantity (reference) & Target & Observed & \\
+    \midrule
+    9.1 & $\abs{S_{21}}$ against the static line (B) & \SI{0.1}{dB} & \SI{0.155}{dB} & FAIL\\
+    9.2 & $\abs{S_{21}}$ against the full-wave line (C) & \SI{0.02}{dB} & \SI{0.0019}{dB} & PASS\\
+    9.3 & complex $S_{21}$ against (C) & $2\times10^{-2}$ & $1.64\times10^{-2}$ & PASS\\
+    9.4 & complex $S_{11}$ against (C), and decreasing & $10^{-2}$ & $1.03\times10^{-2}$ & FAIL\\
+    9.5 & phase of $S_{21}$ against (C) & \ang{1} & \ang{1.09} & FAIL\\
+    9.6 & port $Z_{pi}$ on the 3D mesh (decreasing); port $\beta$ & $10^{-2}$; $10^{-3}$ & $1.16\times10^{-2}$; $4.0\times10^{-4}$ & FAIL\\
+    9.7 & modal $S_{21}$ against $\ee^{-\jj\beta_{\mathrm{port}}\ell}$, and decreasing & $10^{-2}$ & $1.10\times10^{-2}$ & FAIL\\
+    9.8 & modal $\abs{S_{11}}$ of the uniform line & $5\times10^{-3}$ & $4.9\times10^{-3}$ & PASS\\
+    9.9 & static (B) vs full-wave (C) at \SI{1}{GHz}: $\beta$, $Z$ & $10^{-3}$ & $1.6\times10^{-4}$ & PASS\\
+    9.10 & second box mode evanescent at \SI{20}{GHz} ($\beta^2/k_0^2 < 0$) & $< 0$ & $-0.98$ & PASS\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The failure of 9.1 is the dispersion of the quasi-TEM mode (\cref{sec:cn-3d}): a property of the static reference, which
+no solver could have met. The other four failures are narrow misses, by $3$ to $16\,\%$, and they share one cause: the
+accuracy of the port mode computed on the cross-section of the three-dimensional mesh, which is coarse compared with the
+two-dimensional reference. Its characteristic impedance has errors of $3.0$, $1.5$ and $1.2\,\%$ on the three levels,
+decreasing, but at an observed order close to one rather than two, because the cross-section mesh cannot be refined
+towards the strip edges as much in three dimensions (the cost of the LU grows with the square of the number of
+cross-section nodes). This error enters $S_{11}$ directly through the mismatch with \SI{50}{\ohm}, and the phase through
+the propagation constant. The targets of 9.4--9.7 had been set after a scan of the coarse levels that predicted about
+$1.1\,\%$ at the finest level, which proved optimistic; we kept them. The $\abs{S_{21}}$ in decibels, the quantity a
+designer reads, is insensitive to both errors, which is why 9.2 passes with a factor ten in hand.
+
+\subsection{Check 10: passivity}
+
+All six sub-checks pass (\cref{tab:cn-check10}): the lossy $\Mat S_{50}$ is passive at every frequency, the discrete energy
+identity \eqref{eq:cn-energy} holds to round-off, reciprocity holds to round-off, and the lossless control is unitary
+in both references.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Check 10: passivity and reciprocity of the \SI{20}{mm} microstrip (six lines, all pass).}
+  \label{tab:cn-check10}
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xll@{}}
+    \toprule
+    & Test & Target & Observed\\
+    \midrule
+    10.1 & lossy: $\max_f\sigma_{\max}(\Mat S_{50}) - 1$ & $\le10^{-6}$ & $-6.0\times10^{-4}$\\
+    10.2 & lossy: $\norm{\Mat S - \Mat S^\T}$, modal and \SI{50}{\ohm} & $10^{-6}$ & $4.6\times10^{-14}$\\
+    10.3 & lossy: energy identity \eqref{eq:cn-energy}, relative & $10^{-6}$ & $1.5\times10^{-12}$\\
+    10.4 & lossless: $\norm{\Mat S^H\Mat S - \Mat 1}$, modal and \SI{50}{\ohm} & $10^{-6}$ & $3.2\times10^{-14}$\\
+    10.5 & lossless: $\sigma_{\max}(\Mat S_{50}) - 1$ & $\le10^{-6}$ & $1.6\times10^{-14}$\\
+    10.6 & lossless: $\norm{\Mat S - \Mat S^\T}$ & $10^{-6}$ & $2.7\times10^{-14}$\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{What is not verified}
+
+The dashboard itself is not a check: it assembles verified pieces, and its numbers are consistent (the near-end
+crosstalk equals $K_b$, the line delay matches the TDR, the simulated eyes lie above their peak-distortion bounds, the
+S-matrices are passive and reciprocal, the impulse response has $8\times10^{-9}$ of its energy before $t = 0$), but
+two of its modelling choices are approximations without a reference: the internal impedance of the neck-down and of
+the pairs, scaled from the \SI{50}{\ohm} line by the width ratio, and the absence of quasi-TEM dispersion in the line
+model, which check 9 measured and which makes the 32~Gb/s eye slightly optimistic. Surface roughness is not modelled
+at all.
+
+\begin{insummary}
+Checks 14, 15 and 21 verify the line model and the post-processing against closed forms, to round-off where the
+reference is exact; two first-run failures (15.4, a reference that forgot the real Nyquist bin; 21.4, interpolation
+error away from the edge's inflection point) were diagnosed and fixed with the targets unchanged. Check 10 passes; check
+9 passes its main test (\SI{0.002}{dB}) and fails five, one because the static reference lacks dispersion and four by
+3--16\,\% because of the coarse port cross-section.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item The workflow: static solver for the width and $C$, $C_0$, $G$; eddy-current solver for $R(f)$, $L(f)$; causal
+    Djordjevic--Sarkar dielectric; telegrapher S-matrices and the star product; post-processing. A \SI{50}{\ohm}
+    strip on \SI{0.5}{mm} of FR-4 with \SI{35}{\micro m} copper is \SI{0.918}{mm} wide.
+  \item The three-dimensional solve agrees with the full-wave line model to \SI{0.002}{dB}; the static RLGC model misses
+    the quasi-TEM dispersion ($\epseff$ $+7.6\,\%$ at \SI{20}{GHz}, \SI{0.15}{dB} over \SI{20}{mm}).
+  \item Quasi-TEM ports have a unique current but no unique voltage: we use $Z_{pi} = 2P/\abs I^2$ and change reference
+    through $\Mat Z = \Mat D_V(\Mat 1 + \Mat S)(\Mat 1 - \Mat S)^{-1}\Mat D_I^{-1}$.
+  \item Passivity, $\sigma_{\max}(\Mat S)\le1$, follows from an exact discrete energy identity: port power equals
+    dielectric loss, to $10^{-12}$.
+  \item Read the insertion loss at Nyquist (\SI{5.3}{dB} at \SI{8}{GHz}, $92\,\%$ dielectric), the return loss for
+    discontinuities, the TDR $Z_{\mathrm{ref}}(1 + \rho)/(1 - \rho)$ for their impedance and position; a section shorter
+    than the (loss-degraded) edge is under-read (\SI{57.9}{\ohm} for \SI{60}{\ohm}).
+  \item The pulse response and its cursors determine the eye; peak distortion $2A(c_0 - \sum\abs{c_i})$ is the worst case
+    over all bit sequences. Eyes: \SI{531}{mV} at 16~Gb/s, \SI{156}{mV} at 32~Gb/s without equalisation.
+  \item Near-end crosstalk $(k_L + k_C)/4$ is accurate; the far-end derivative formula fails when the even and odd
+    modes arrive further apart than the edge (\SI{-606}{} predicted, \SI{-362}{mV/V} computed).
+  \item Skew converts differential to common mode, $\abs{S_{cd21}}\approx\abs{S_{\mathrm{odd}}}\abs{\sin(\beta\Delta\ell/2)}$.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+\textcite{HallHeck2009} is the closest book to this chapter: it covers lossy line models and causal dielectrics,
+TDR, crosstalk, mixed-mode S-parameters and the channel analysis of a serial link, with the same engineering
+viewpoint. \textcite{Bogatin2018} explains, with little mathematics and much physical insight, why the insertion loss,
+the TDR profile, crosstalk and differential pairs look the way they do; his rules of thumb are a useful check on any
+simulation. \textcite{Paul2008} is the reference for coupled lines and crosstalk, including the exact even/odd
+solution and the limits of the weak-coupling formulas. The causal dielectric model is due to
+\textcite{Djordjevic2001}. \textcite{Pozar2012} covers impedance matrices, S-parameters and their change of
+reference at the level used here, and \textcite{MarksWilliams1992} the impedance definitions of waveguide ports.
+Mixed-mode S-parameters were introduced by \textcite{BockelmanEisenstadt1995}, and peak-distortion analysis of
+signalling links by \textcite{Casper2002}.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[A shorter neck-down]
+  Using $\rho_{\max} = \Gamma\operatorname{erf}(T_{\mathrm{rt}}/(2\sqrt2\sigma))$, compute the TDR reading of a
+  \SI{3}{mm} section of \SI{60}{\ohm} ($v = 0.567\,c_0$) in a lossless \SI{50}{\ohm} line, with a \SI{30}{ps} (20--80\,\%)
+  edge. How fast must the edge be for the reading to be within \SI{0.5}{\ohm} of 60?
+  \answer{$T_{\mathrm{rt}} = \SI{35.3}{ps}$, $\operatorname{erf}(0.70) = 0.678$, $\rho_{\max} = 0.062$, \SI{56.6}{\ohm}. Within
+    \SI{0.5}{\ohm} needs $\rho_{\max}\ge0.0868$, $\operatorname{erf}\ge0.954$, argument $\ge1.41$: $\sigma\le\SI{8.8}{ps}$,
+    $t_r^{20\text{--}80}\le\SI{15}{ps}$.}
+\end{exercise}
+
+\begin{exercise}[Return-loss notches]
+  Show that a short section of length $\ell_n$ and velocity $v$ produces return-loss notches at $f = nv/(2\ell_n)$. Check
+  the \SI{14.2}{GHz} notch of \cref{fig:cn-il}, and find the neck-down length that puts the first notch at the Nyquist
+  frequency of 32~Gb/s. Is that a good idea?
+  \answer{$\ell_n = v/(2f) = \SI{5.3}{mm}$. It hides the reflection at exactly one frequency; the eye depends on the whole
+    band, and the TDR still shows the section.}
+\end{exercise}
+
+\begin{exercise}[Peak distortion by hand]
+  With the 16~Gb/s cursors of \cref{sec:cn-pulse} ($c_{-1} = 0.018$, $c_0 = 0.759$, $c_1 = 0.127$, $c_2 = 0.035$,
+  $c_3 = 0.016$, $c_4 = 0.009$, $c_5 = 0.006$, $c_6 = 0.004$, in volts per volt of symbol), compute the peak-distortion eye
+  height for a \SI{1}{V} swing and compare with the computed \SI{518}{mV}. What would a one-tap decision-feedback
+  equaliser, which subtracts $c_1$ exactly, gain?
+  \answer{$0.759 - 0.215 = \SI{0.544}{V}$; the remaining \SI{26}{mV} come from cursors beyond 6\,UI. The DFE adds
+    $c_1 = \SI{127}{mV}$.}
+\end{exercise}
+
+\begin{exercise}[Far-end crosstalk of a strongly coupled pair]
+  Show that the peak of $\tfrac12[u(t - T_e) - u(t - T_o)]$ for a Gaussian edge is $\tfrac12\operatorname{erf}
+  (\abs{T_o - T_e}/(2\sqrt2\sigma))$, and that it reduces to the classical \cref{eq:cn-fext} when $\abs{T_o - T_e}\ll\sigma$.
+  Evaluate both for the pair at $s = h$ ($T_o - T_e = \SI{-55.2}{ps}$, $\sigma = \SI{17.8}{ps}$).
+  \hint{$\operatorname{erf}(x)\approx2x/\sqrt\pi$ for small $x$, and $\max u' = 1/(\sigma\sqrt{2\pi})$.}
+  \answer{$\tfrac12\operatorname{erf}(1.09) = 0.44$ (the computed lossless value is $0.437$); the linear approximation
+    gives $\abs{T_o - T_e}/(2\sigma\sqrt{2\pi}) = 0.62$.}
+\end{exercise}
+
+\begin{exercise}[Length matching]
+  Neglecting loss ($\abs{S_{\mathrm{odd}}} = 1$), what length mismatch keeps $\abs{S_{cd21}}$ below \SI{-20}{dB} up to
+  \SI{16}{GHz} for the pair of \cref{sec:cn-mixed} ($\beta = \SI{580}{rad/m}$ on the isolated strip at \SI{16}{GHz})?
+  \answer{$\sin(\beta\Delta\ell/2)\le0.1$: $\Delta\ell\le\SI{0.35}{mm}$, about \SI{2}{ps}.}
+\end{exercise}
+
+\begin{exercise}[Renormalising a line]
+  A lossless line of characteristic impedance $Z_c$ and electrical length $\theta$ has the modal S-matrix
+  $S_{11} = 0$, $S_{21} = \ee^{-\jj\theta}$ in its own reference. Apply \cref{eq:cn-Z} with $V_m = Z_cI_m$ and then
+  $\Mat S_{50} = (\Mat Z - 50)(\Mat Z + 50)^{-1}$, and show that
+  $S_{11} = \jj(Z_c^2 - 50^2)\sin\theta/\bigl(2\cdot50\,Z_c\cos\theta + \jj(Z_c^2 + 50^2)\sin\theta\bigr)$, the result
+  of the chain matrix of \cref{ch:tlines}.
+  \hint{$\Mat Z$ has entries $-\jj Z_c\cot\theta$ on the diagonal and $-\jj Z_c/\sin\theta$ off it.}
+\end{exercise}

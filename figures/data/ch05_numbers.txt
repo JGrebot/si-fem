@@ -1,0 +1,25 @@
+Skin depth and surface resistance (mu = mu0)
+  copper    sigma = 5.80e+07 S/m  f =    1 GHz: delta = 2.090 um, R_s = 1/(sigma delta) = 8.25 mOhm, L_s = mu0 delta/2 = 1313.1 fH (per square)
+  copper    sigma = 5.80e+07 S/m  f =   10 GHz: delta = 0.661 um, R_s = 1/(sigma delta) = 26.09 mOhm, L_s = mu0 delta/2 = 415.2 fH (per square)
+  copper    sigma = 5.80e+07 S/m  f =   20 GHz: delta = 0.467 um, R_s = 1/(sigma delta) = 36.90 mOhm, L_s = mu0 delta/2 = 293.6 fH (per square)
+  aluminium sigma = 3.80e+07 S/m  f =    1 GHz: delta = 2.582 um, R_s = 1/(sigma delta) = 10.19 mOhm, L_s = mu0 delta/2 = 1622.2 fH (per square)
+  aluminium sigma = 3.80e+07 S/m  f =   10 GHz: delta = 0.816 um, R_s = 1/(sigma delta) = 32.23 mOhm, L_s = mu0 delta/2 = 513.0 fH (per square)
+  aluminium sigma = 3.80e+07 S/m  f =   20 GHz: delta = 0.577 um, R_s = 1/(sigma delta) = 45.58 mOhm, L_s = mu0 delta/2 = 362.7 fH (per square)
+  copper at 50 Hz: delta = 9.346 mm
+  copper at 1e+06 Hz: delta = 0.066 mm
+  copper, sigma/(omega eps0) at 20 GHz = 5.21e+07
+  wire a = 0.5 mm: R0 = 21.952 mOhm/m, L0 = mu0/(8 pi) = 50.00 nH/m, a/delta = 1 at f = 17.47 kHz, a/delta = 20 at 6.988 MHz
+  wire at 0.001 GHz: a/delta = 7.6, R = 0.0888 Ohm/m (R/R0 = 4.05), L_int = 13.1676 nH/m
+  wire at 1 GHz: a/delta = 239.3, R = 2.6316 Ohm/m (R/R0 = 119.88), L_int = 0.4180 nH/m
+  wire at 20 GHz: a/delta = 1070.0, R = 11.7499 Ohm/m (R/R0 = 535.24), L_int = 0.0935 nH/m
+  exact at a/delta = 5: R/R0 = 2.76811 (a/2d + 1/4 = 2.75000), L/L0 = 0.39628 (2d/a = 0.40000), R - omega L_int = 0.29138 R0
+  exact at a/delta = 10: R/R0 = 5.25930 (a/2d + 1/4 = 5.25000), L/L0 = 0.19959 (2d/a = 0.20000), R - omega L_int = 0.26967 R0
+  exact at a/delta = 20: R/R0 = 10.25468 (a/2d + 1/4 = 10.25000), L/L0 = 0.09995 (2d/a = 0.10000), R - omega L_int = 0.25961 R0
+  exact at a/delta = 40: R/R0 = 20.25234 (a/2d + 1/4 = 20.25000), L/L0 = 0.04999 (2d/a = 0.05000), R - omega L_int = 0.25475 R0
+  exact least-squares slope over a/delta 20-40: 0.49095
+  level h_surf = a/40: 2969 nodes, max err R 1.315e-02, L_int 1.932e-02
+  level h_surf = a/80: 11104 nodes, max err R 3.331e-03, L_int 5.075e-03
+  level h_surf = a/160: 43320 nodes, max err R 8.913e-04, L_int 1.302e-03
+  level h_surf = a/320: 171532 nodes, max err R 2.280e-04, L_int 3.237e-04; a/delta = 28, 40: R err +4.50e-04 +9.17e-04, L err -5.86e-04 -1.13e-03
+  local orders R: 1.98 1.90 1.97; L_int: 1.93 1.96 2.01
+  error / (h/delta)^2 for h/delta > 0.2: R median 0.051, max 0.053; L_int median 0.085, max 0.108

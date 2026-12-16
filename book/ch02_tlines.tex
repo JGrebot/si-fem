@@ -1,0 +1,1261 @@
+% Chapter 2: transmission lines (theory of the line model implemented in sifem/tline.py; check 14).
+% Numbers: book/scripts/ch02_*.py (lossless, lossy, fr4, coupled), out/check_14.json, RESULTS.md.
+% FR-4 line: the 50 Ohm microstrip of Chapter 9 and of the SI dashboard; R(f), L(f) from the eddy-current solver
+% (book/scripts/ch02_rlgc.py, printout figures/data/ch02_rlgc.txt; other numbers figures/data/ch02_numbers.txt).
+\chapter{Transmission lines: telegrapher equations, RLGC, \texorpdfstring{$Z_0$}{Z0}, \texorpdfstring{$\gamma$}{gamma}}
+\label{ch:tlines}
+
+\Cref{ch:si} cut the channel into blocks and observed that most of its length consists of uniform lines: board
+traces tens of wavelengths long, with the same cross-section all along. This chapter answers the question that
+every later chapter builds on: \emph{given the cross-section of a line, how do voltage and current travel along it,
+and what is its S-matrix?}
+
+The answer comes in two parts. The first is the subject of this chapter. If the cross-section is small compared with
+the wavelength, a line is described by four numbers per unit length: a series resistance $R$ and inductance $L$, a
+shunt conductance $G$ and capacitance $C$. From these four numbers alone the voltage and current along the line, its
+characteristic impedance, its attenuation and delay, and its S-matrix for any length all follow, mostly in closed form.
+The second part, computing $R$, $L$, $G$ and $C$ from the shape and materials of the cross-section, is the subject of
+\cref{ch:static,ch:fem-static,ch:skin}. Here we take the four numbers as given.
+
+We proceed slowly. We first derive the telegrapher equations from a ladder of inductors and capacitors
+(\cref{sec:tl-ladder}), solve them for a lossless line and work out reflections, standing waves and the quarter-wave
+transformer (\cref{sec:tl-lossless}), then add losses and study attenuation, dispersion and the low-loss formula
+(\cref{sec:tl-lossy}). Real materials make $R$ and $G$ depend on frequency, and causality restricts how they may do
+so (\cref{sec:tl-causal}). We then write the S-matrix of a line section (\cref{sec:tl-twoport}), extend everything
+to two coupled lines and crosstalk (\cref{sec:tl-coupled}), and end with the module \code{tline} that implements the
+chapter and its verification (\cref{sec:tl-code,sec:tl-verification}).
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  z,\ \ell & position along the line, and length of a line section\\
+  v(z,t),\ i(z,t) & voltage and current (time domain); $V(z)$, $I(z)$ their phasors ($\ee^{\jj\omega t}$, rms)\\
+  R,\ L,\ G,\ C & resistance, inductance, conductance, capacitance per unit length (\si{\ohm/m}, \si{H/m}, \si{S/m}, \si{F/m})\\
+  Z,\ Y & series impedance $R + \jj\omega L$ and shunt admittance $G + \jj\omega C$ per unit length\\
+  \gamma = \alpha + \jj\beta & propagation constant: attenuation $\alpha$ (Np/m), phase constant $\beta$ (rad/m)\\
+  Z_0,\ Z_c & characteristic impedance $\sqrt{L/C}$ of a lossless line; $\sqrt{Z/Y}$ of a lossy one\\
+  v_p,\ \tau & phase velocity $\omega/\beta$; delay of a section $\ell/v_p$\\
+  V^+,\ V^- & amplitudes of the forward and backward voltage waves\\
+  \Gamma_L,\ Z_L,\ Z_{\mathrm{in}} & reflection coefficient and impedance of a load, input impedance of a terminated section\\
+  a,\ b & loss ratios $R/(\omega L)$ and $G/(\omega C)$ (small on a good line)\\
+  \alpha_c,\ \alpha_d & conductor and dielectric parts of the attenuation\\
+  \tand,\ \varepsilon_c(f) & loss tangent; complex relative permittivity of the substrate, $\varepsilon' - \jj\varepsilon''$\\
+  A,\ B,\ C,\ D & entries of the chain (ABCD) matrix of a two-port\\
+  \Mat L,\ \Mat C,\ \Mat Z,\ \Mat Y & matrices per unit length for several coupled conductors\\
+  k_L,\ k_C & inductive and capacitive coupling coefficients $L_{12}/L_{11}$, $-C_{12}/C_{11}$\\
+\end{notation}
+
+%======================================================================================================================
+\section{From a ladder of inductors and capacitors to the telegrapher equations}
+\label{sec:tl-ladder}
+
+\subsection{Why a line can be cut into small lumped pieces}
+
+\Cref{ch:si} showed that a board trace is many wavelengths long, so Kirchhoff's laws, which ignore the time a signal
+needs to travel, cannot be applied to it as a whole. But they can be applied to a short piece of it. Cut the line into
+slices of length $\Delta z$, with $\Delta z$ much smaller than a wavelength. Within one slice the signal has no time to
+change, and the slice behaves like an ordinary lumped circuit. We only need to decide what that circuit is.
+
+Consider the simplest case first, a line with perfect conductors and a perfect dielectric, for example the
+coaxial cable or the parallel plates of \cref{ch:static}. When a current flows along the signal conductor and back
+along the ground, it produces a magnetic field between them, and this field links a magnetic flux with the circuit.
+For a slice of length $\Delta z$ the flux is proportional to $\Delta z$ and to the current: it is $L\,\Delta z\,i$, where $L$
+is the inductance per unit length (in \si{H/m}). A changing flux induces a voltage drop along the slice: the slice
+behaves as an inductor $L\Delta z$ in series. Likewise, when the signal conductor is at a voltage $v$ above ground, it
+carries a charge $C\,\Delta z\,v$, where $C$ is the capacitance per unit length (in \si{F/m}). A changing charge requires a
+current from the signal conductor to the ground: the slice behaves as a capacitor $C\Delta z$ in shunt. The line becomes
+the ladder of \cref{fig:tl-ladder}a, an infinite chain of small inductors and capacitors.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm, ind/.style={decorate, decoration={coil, aspect=0.5, segment length=2.2mm,
+      amplitude=1.6mm}}]
+    % (a) lossless ladder
+    \node[font=\small, anchor=west] at (-0.6,2.2) {(a)};
+    \draw[thick] (0,0) -- (8.6,0);
+    \foreach \x in {0,2.8,5.6} {
+      \draw[thick] (\x,1.4) -- (\x+0.6,1.4);
+      \draw[thick, ind] (\x+0.6,1.4) -- (\x+1.8,1.4);
+      \draw[thick] (\x+1.8,1.4) -- (\x+2.8,1.4);
+      \draw[thick] (\x+2.3,1.4) -- (\x+2.3,0.82); \draw[thick] (\x+2.05,0.82) -- (\x+2.55,0.82);
+      \draw[thick] (\x+2.05,0.62) -- (\x+2.55,0.62); \draw[thick] (\x+2.3,0.62) -- (\x+2.3,0);
+      \node[font=\scriptsize] at (\x+1.2,1.85) {$L\Delta z$};
+      \node[font=\scriptsize, anchor=west] at (\x+2.55,0.72) {$C\Delta z$};
+    }
+    \draw[thick, densely dotted] (8.4,1.4) -- (9.0,1.4);
+    \draw[decorate, decoration={brace, amplitude=3pt, mirror}] (2.8,-0.15) -- node[below=3pt, font=\scriptsize] {$\Delta z$} (5.6,-0.15);
+    \node[font=\scriptsize, anchor=east] at (-0.05,1.4) {signal};
+    \node[font=\scriptsize, anchor=east] at (-0.05,0) {ground};
+    % (b) one RLGC cell with voltages and currents
+    \begin{scope}[shift={(0,-4.0)}]
+      \node[font=\small, anchor=west] at (-0.6,2.2) {(b)};
+      \draw[thick] (0,0) -- (7.4,0);
+      \draw[thick] (0,1.4) -- (0.7,1.4);
+      \draw[thick] (0.7,1.25) rectangle (1.7,1.55); \node[font=\scriptsize] at (1.2,1.85) {$R\Delta z$};
+      \draw[thick] (1.7,1.4) -- (2.2,1.4);
+      \draw[thick, ind] (2.2,1.4) -- (3.4,1.4); \node[font=\scriptsize] at (2.8,1.85) {$L\Delta z$};
+      \draw[thick] (3.4,1.4) -- (7.4,1.4);
+      % shunt G and C
+      \draw[thick] (4.4,1.4) -- (4.4,1.0); \draw[thick] (4.25,0.4) rectangle (4.55,1.0); \draw[thick] (4.4,0.4) -- (4.4,0);
+      \node[font=\scriptsize, anchor=east] at (4.2,0.7) {$G\Delta z$};
+      \draw[thick] (5.6,1.4) -- (5.6,0.82); \draw[thick] (5.35,0.82) -- (5.85,0.82);
+      \draw[thick] (5.35,0.62) -- (5.85,0.62); \draw[thick] (5.6,0.62) -- (5.6,0);
+      \node[font=\scriptsize, anchor=west] at (5.85,0.72) {$C\Delta z$};
+      \fill (0,1.4) circle (0.05); \fill (0,0) circle (0.05); \fill (7.4,1.4) circle (0.05); \fill (7.4,0) circle (0.05);
+      \draw[-{Stealth[length=1.4mm]}] (0.05,1.65) -- node[above, font=\scriptsize] {$i(z)$} (0.6,1.65);
+      \draw[-{Stealth[length=1.4mm]}] (6.7,1.65) -- node[above, font=\scriptsize] {$i(z+\Delta z)$} (7.35,1.65);
+      \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (-0.3,0.05) -- node[left, font=\scriptsize] {$v(z)$} (-0.3,1.35);
+      \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (7.7,0.05) -- node[right, font=\scriptsize] {$v(z+\Delta z)$} (7.7,1.35);
+      \node[font=\scriptsize] at (0,-0.3) {$z$}; \node[font=\scriptsize] at (7.4,-0.3) {$z+\Delta z$};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{(a) A lossless line as a ladder: each slice of length $\Delta z$ is a series inductor $L\Delta z$ (the
+    flux linked per unit current) and a shunt capacitor $C\Delta z$ (the charge per unit voltage). (b) One slice of a
+    lossy line: the conductors add a series resistance $R\Delta z$, the dielectric a shunt conductance $G\Delta z$.
+    Voltages are measured from the ground; currents flow towards $+z$ on the signal conductor and return on the
+    ground.}
+  \label{fig:tl-ladder}
+\end{figure}
+
+\subsection{Kirchhoff's laws on one slice}
+
+Label the voltage between signal and ground at position $z$ as $v(z,t)$, and the current on the signal conductor,
+counted positive towards $+z$, as $i(z,t)$. We apply the two laws of Kirchhoff to one slice, from $z$ to $z + \Delta z$.
+
+\emph{Voltage law around the slice.} Going from the input terminals to the output terminals, the voltage drops across
+the inductor by $L\Delta z\,\partial i/\partial t$. So
+\[
+  v(z,t) - v(z+\Delta z,t) = L\,\Delta z\,\frac{\partial i}{\partial t}(z,t) .
+\]
+
+\emph{Current law at the top node.} The current $i(z,t)$ entering the slice either continues to the next slice or
+flows through the capacitor to ground. The capacitor current is $C\Delta z\,\partial v/\partial t$, so
+\[
+  i(z,t) - i(z+\Delta z,t) = C\,\Delta z\,\frac{\partial v}{\partial t}(z+\Delta z,t) .
+\]
+
+Divide both equations by $\Delta z$ and let $\Delta z\to0$. The left-hand sides become minus the derivatives in $z$,
+and the evaluation point $z + \Delta z$ on the right becomes $z$:
+\begin{equation}
+  \frac{\partial v}{\partial z} = -L\,\frac{\partial i}{\partial t}, \qquad
+  \frac{\partial i}{\partial z} = -C\,\frac{\partial v}{\partial t} .
+  \label{eq:tl-tel-lossless}
+\end{equation}
+These are the \emph{telegrapher equations} of a lossless line. They say that the voltage decreases along the line where
+the current is changing (inductive drop), and the current decreases along the line where the voltage is changing
+(capacitive charging current).
+
+\subsection{The wave equation and its solution}
+
+Two first-order equations in two unknowns can be combined into one second-order equation. Differentiate the first
+equation with respect to $z$ and the second with respect to $t$:
+\[
+  \frac{\partial^2 v}{\partial z^2} = -L\,\frac{\partial^2 i}{\partial z\,\partial t}, \qquad
+  \frac{\partial^2 i}{\partial t\,\partial z} = -C\,\frac{\partial^2 v}{\partial t^2} .
+\]
+The mixed derivatives are equal, so substituting the second into the first,
+\begin{equation}
+  \frac{\partial^2 v}{\partial z^2} = LC\,\frac{\partial^2 v}{\partial t^2} .
+  \label{eq:tl-wave}
+\end{equation}
+This is the one-dimensional wave equation with speed $v_p = 1/\sqrt{LC}$. Its general solution, due to d'Alembert, is
+the sum of a shape travelling towards $+z$ and another travelling towards $-z$, both unchanged in form:
+\[
+  v(z,t) = f(t - z/v_p) + g(t + z/v_p),
+\]
+for any two functions $f$ and $g$. (Substitute: each $z$-derivative of $f$ brings a factor $-1/v_p$, each time
+derivative a factor $1$, so both sides of \cref{eq:tl-wave} give $f''/v_p^2$.)
+
+What is the current of the forward wave? Insert $v = f(t - z/v_p)$ in the first telegrapher equation:
+$\partial v/\partial z = -f'/v_p = -L\,\partial i/\partial t$, so $\partial i/\partial t = f'/(Lv_p)$ and, integrating in time,
+$i = f/(Lv_p)$. Since $Lv_p = L/\sqrt{LC} = \sqrt{L/C}$, the forward wave has
+\begin{equation}
+  \frac{v}{i} = Z_0 = \sqrt{\frac{L}{C}} ,
+  \label{eq:tl-Z0}
+\end{equation}
+the \emph{characteristic impedance} of the line. A backward wave $g$ gives $v/i = -Z_0$: its current flows towards
+$-z$. The characteristic impedance is not a resistance anywhere in the circuit; it is the ratio of voltage to current
+that the line imposes on any wave travelling in one direction.
+
+\begin{example}[An FR-4 microstrip]\label{ex:tl-fr4}
+  The \SI{50}{\ohm} microstrip used throughout this book (a copper strip $w = \SI{0.92}{mm}$ wide and
+  \SI{35}{\micro m} thick on $h = \SI{0.5}{mm}$ of FR-4, $\epsr = 4.4$) has, from the finite element solver of
+  \cref{ch:fem-static}, $L = \SI{301.0}{nH/m}$ and $C = \SI{120.4}{pF/m}$. Then
+  $Z_0 = \sqrt{301.0\times10^{-9}/120.4\times10^{-12}} = \SI{50.0}{\ohm}$ and
+  $v_p = 1/\sqrt{301.0\times10^{-9}\times120.4\times10^{-12}} = \SI{1.66e8}{m/s}$, that is $c_0/1.80$: the wave travels as
+  if in a medium of permittivity $1.80^2 = 3.26$, the effective permittivity of the microstrip. A step of \SI{1}{V}
+  launched on this line draws a current of $1/50.0 = \SI{20}{mA}$, whatever the load at the far end, until the
+  reflection from that load comes back.
+\end{example}
+
+\subsection{Adding losses: the RLGC line}
+
+Real conductors have resistance, and real dielectrics conduct a little. In a slice of length $\Delta z$ the conductor
+resistance is a series resistor $R\Delta z$, where $R$ (in \si{\ohm/m}) counts the resistance of the signal conductor
+\emph{and} of its return path, since the current flows through both. The dielectric leakage is a shunt conductor
+$G\Delta z$, with $G$ in \si{S/m}. The slice becomes the cell of \cref{fig:tl-ladder}b, and Kirchhoff's laws gain one term
+each:
+\begin{equation}
+  \frac{\partial v}{\partial z} = -R\,i - L\,\frac{\partial i}{\partial t}, \qquad
+  \frac{\partial i}{\partial z} = -G\,v - C\,\frac{\partial v}{\partial t} .
+  \label{eq:tl-tel-time}
+\end{equation}
+
+For a sinusoidal signal at angular frequency $\omega$ we write $v(z,t) = \sqrt2\,\Real\bigl(V(z)\ee^{\jj\omega t}\bigr)$
+and similarly for $i$, with the convention of \cref{sec:si-convention}. Each time derivative becomes a multiplication
+by $\jj\omega$, and the telegrapher equations become ordinary differential equations for the phasors:
+\begin{equation}
+  \boxed{\;\frac{\dd V}{\dd z} = -Z\,I, \qquad \frac{\dd I}{\dd z} = -Y\,V, \qquad Z = R + \jj\omega L,\quad Y = G + \jj\omega C .\;}
+  \label{eq:tl-tel}
+\end{equation}
+$Z$ is the series impedance per unit length and $Y$ the shunt admittance per unit length. In the frequency domain,
+$R$, $L$, $G$ and $C$ are allowed to depend on frequency, which they do in practice (\cref{sec:tl-causal}); only the
+time-domain form \eqref{eq:tl-tel-time} assumes them constant.
+
+\subsection{When the ladder is a faithful model}
+
+The ladder is a model, and we should say when it holds. It assumes that in every cross-section there is a single
+voltage between the conductors and a single current along them. \Cref{ch:static} shows that this is true, up to a
+relative error of order $(kd)^2$, when the cross-section of size $d$ is small compared with the wavelength
+($k = 2\pi/\lambda$): the field in the cross-section is then the field of a static problem, voltage and current are
+well defined, and $L$ and $C$ are the static inductance and capacitance per unit length. For the microstrip of
+\cref{ex:tl-fr4} this is accurate to about one per cent up to \SI{10}{GHz} and remains a good model well beyond. The
+ladder also assumes that only one mode travels, which holds below the cut-off of the first higher-order mode, far
+above the frequencies of this book for board traces.
+
+\begin{insummary}
+A slice $\Delta z\ll\lambda$ of line is a lumped cell: series $R\Delta z$, $L\Delta z$, shunt $G\Delta z$, $C\Delta z$.
+Kirchhoff's laws on it give the telegrapher equations $\dd V/\dd z = -ZI$, $\dd I/\dd z = -YV$, with $Z = R + \jj\omega L$,
+$Y = G + \jj\omega C$. A lossless line carries waves of any shape at $v_p = 1/\sqrt{LC}$, with $V/I = Z_0 = \sqrt{L/C}$; the
+FR-4 microstrip has $Z_0 = \SI{50.0}{\ohm}$ and $v_p = c_0/1.80$.
+\end{insummary}
+
+%======================================================================================================================
+\section{The lossless line}
+\label{sec:tl-lossless}
+
+\subsection{Waves in the frequency domain}
+
+With $R = G = 0$, eliminating $I$ from \cref{eq:tl-tel} (differentiate the first equation and substitute the second)
+gives $\dd^2V/\dd z^2 = ZY\,V = -\omega^2LC\,V$. Its solutions are complex exponentials:
+\begin{equation}
+  V(z) = V^+\ee^{-\jj\beta z} + V^-\ee^{+\jj\beta z}, \qquad \beta = \omega\sqrt{LC} .
+  \label{eq:tl-Vlossless}
+\end{equation}
+With the time factor $\ee^{\jj\omega t}$, the term $V^+\ee^{\jj(\omega t - \beta z)}$ is a wave travelling towards $+z$ and
+$V^-\ee^{\jj(\omega t + \beta z)}$ one travelling towards $-z$, both at the phase velocity $v_p = \omega/\beta =
+1/\sqrt{LC}$. The \emph{phase constant} $\beta$ is $2\pi$ divided by the wavelength $\lambda$ on the line. The current
+follows from the first telegrapher equation, $I = -(1/Z)\,\dd V/\dd z$ with $Z = \jj\omega L$:
+\begin{equation}
+  I(z) = \frac{1}{Z_0}\bigl(V^+\ee^{-\jj\beta z} - V^-\ee^{+\jj\beta z}\bigr) ,
+  \label{eq:tl-Ilossless}
+\end{equation}
+because $\jj\beta/(\jj\omega L) = \sqrt{LC}/L = 1/Z_0$. As in the time domain, the forward wave has $V/I = Z_0$ and the
+backward wave $V/I = -Z_0$.
+
+\subsection{A load at the end of the line: the reflection coefficient}
+
+Place a load of impedance $Z_L$ at the end of the line, at $z = 0$, with the line extending over $z<0$. A generator far
+to the left sends the forward wave $V^+$. At the load, Ohm's law imposes $V(0) = Z_L I(0)$. With
+\cref{eq:tl-Vlossless,eq:tl-Ilossless} at $z = 0$:
+\[
+  V^+ + V^- = \frac{Z_L}{Z_0}\,(V^+ - V^-) .
+\]
+Solving for the ratio of the reflected to the incident wave,
+\begin{equation}
+  \Gamma_L = \frac{V^-}{V^+} = \frac{Z_L - Z_0}{Z_L + Z_0} .
+  \label{eq:tl-GammaL}
+\end{equation}
+This is the formula of \cref{ch:si} for $S_{11}$ of a load, with the line's own $Z_0$ playing the role of the reference
+impedance. A matched load $Z_L = Z_0$ reflects nothing; a short reflects $-1$, an open $+1$.
+
+\subsection{Standing waves}
+
+When the load reflects, the forward and backward waves interfere. Write the voltage at a distance $d = -z$ in front of
+the load:
+\[
+  V = V^+\ee^{\jj\beta d}\bigl(1 + \Gamma_L\ee^{-2\jj\beta d}\bigr), \qquad
+  \abs{V} = \abs{V^+}\,\abs{1 + \Gamma_L\ee^{-2\jj\beta d}} .
+\]
+The second factor is a point that turns around a circle of radius $\abs{\Gamma_L}$ centred on $1$ as $d$ increases,
+once every half wavelength. The magnitude of the voltage therefore oscillates between $\abs{V^+}(1 + \abs{\Gamma_L})$ and
+$\abs{V^+}(1 - \abs{\Gamma_L})$, with maxima and minima a quarter wavelength apart: a \emph{standing wave}. The ratio
+of the maximum to the minimum, $(1 + \abs{\Gamma_L})/(1 - \abs{\Gamma_L})$, is the voltage standing-wave ratio (VSWR), a
+classical measure of mismatch. \Cref{fig:tl-standing} shows the patterns for five loads on a \SI{50}{\ohm} line.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.8\linewidth, height=0.44\linewidth, xlabel={distance from the load $d/\lambda$},
+        ylabel={$\abs{V(d)}/\abs{V^+}$}, xmin=0, xmax=1, ymin=0, ymax=2.1, x dir=reverse, legend pos=outer north east,
+        legend cell align=left, legend style={font=\scriptsize}]
+      \addplot[sgray, thick] table[x=d, y=matched] {../figures/data/ch02_standing.dat};
+      \addlegendentry{\SI{50}{\ohm} (matched)}
+      \addplot[sblue, thick] table[x=d, y=r100] {../figures/data/ch02_standing.dat};
+      \addlegendentry{\SI{100}{\ohm}}
+      \addplot[sgreen, thick, densely dashed] table[x=d, y=r25] {../figures/data/ch02_standing.dat};
+      \addlegendentry{\SI{25}{\ohm}}
+      \addplot[sred, thick] table[x=d, y=open] {../figures/data/ch02_standing.dat};
+      \addlegendentry{open}
+      \addplot[sorange, thick, densely dotted] table[x=d, y=short] {../figures/data/ch02_standing.dat};
+      \addlegendentry{short}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Magnitude of the voltage along a lossless \SI{50}{\ohm} line in front of five loads (the load is at the right,
+    $d = 0$). A matched load gives a flat profile. \SI{100}{\ohm} and \SI{25}{\ohm} ($\Gamma_L = \pm1/3$) give the same
+    ripple between $2/3$ and $4/3$ (VSWR $2$), shifted by a quarter wavelength: the voltage is maximal at a load larger
+    than $Z_0$ and minimal at a load smaller than $Z_0$. Open and short circuits give total standing waves with true
+    zeros every half wavelength. Data: \code{book/scripts/ch02\_lossless.py}.}
+  \label{fig:tl-standing}
+\end{figure}
+
+\subsection{Input impedance of a terminated section}
+
+Seen from a distance $\ell$ in front of the load, the line and its load together present an impedance
+$Z_{\mathrm{in}} = V/I$ at $z = -\ell$. With \cref{eq:tl-Vlossless,eq:tl-Ilossless} and $V^- = \Gamma_LV^+$,
+\[
+  Z_{\mathrm{in}} = Z_0\,\frac{\ee^{\jj\beta\ell} + \Gamma_L\ee^{-\jj\beta\ell}}{\ee^{\jj\beta\ell} - \Gamma_L\ee^{-\jj\beta\ell}} .
+\]
+Substituting $\Gamma_L$ from \cref{eq:tl-GammaL}, multiplying numerator and denominator by $Z_L + Z_0$, and using
+$\ee^{\pm\jj\beta\ell} = \cos\beta\ell\pm\jj\sin\beta\ell$, the numerator becomes $2(Z_L\cos\beta\ell + \jj Z_0\sin\beta\ell)$
+and the denominator $2(Z_0\cos\beta\ell + \jj Z_L\sin\beta\ell)$. Dividing both by $2\cos\beta\ell$:
+\begin{equation}
+  Z_{\mathrm{in}} = Z_0\,\frac{Z_L + \jj Z_0\tan\beta\ell}{Z_0 + \jj Z_L\tan\beta\ell} .
+  \label{eq:tl-Zin}
+\end{equation}
+Four special cases show how much a section of line can change an impedance.
+\begin{itemize}
+  \item A matched load, $Z_L = Z_0$: $Z_{\mathrm{in}} = Z_0$ for every length. A matched line is invisible.
+  \item A short circuit: $Z_{\mathrm{in}} = \jj Z_0\tan\beta\ell$, a pure reactance. For a short section, $\tan\beta\ell\approx
+    \beta\ell$ and $Z_{\mathrm{in}}\approx\jj\omega L\ell$: a shorted stub is an inductor (the total inductance of the
+    piece).
+  \item An open circuit: $Z_{\mathrm{in}} = -\jj Z_0\cot\beta\ell\approx1/(\jj\omega C\ell)$ for a short section: an open
+    stub is a capacitor. These two limits are how short discontinuities (a via stub, a pad) are often first
+    estimated.
+  \item A half-wavelength section, $\beta\ell = \pi$: $Z_{\mathrm{in}} = Z_L$, the load repeats itself. A quarter-wavelength
+    section, $\beta\ell = \pi/2$ ($\tan\to\infty$): $Z_{\mathrm{in}} = Z_0^2/Z_L$. The quarter-wave section inverts the load
+    around $Z_0$.
+\end{itemize}
+
+\subsection{The quarter-wave transformer}
+
+The last property gives the oldest impedance-matching device. To connect a \SI{100}{\ohm} load to a \SI{50}{\ohm}
+line without reflection at a design frequency $f_0$, insert a quarter-wavelength section of impedance
+$Z_q = \sqrt{50\times100} = \SI{70.7}{\ohm}$: it presents $Z_q^2/100 = \SI{50}{\ohm}$ to the line.
+
+\begin{example}[A quarter-wave transformer at \SI{10}{GHz}]\label{ex:tl-quarter}
+  Take a section in a homogeneous dielectric $\epsr = 4.4$ (a stripline), so $v_p = c_0/2.098 = \SI{1.43e8}{m/s}$. At
+  $f_0 = \SI{10}{GHz}$ a quarter wavelength is $v_p/(4f_0) = \SI{3.573}{mm}$. For $Z_q = \SI{70.71}{\ohm}$ we need
+  $L = Z_q/v_p = \SI{494.8}{nH/m}$ and $C = 1/(Z_qv_p) = \SI{98.95}{pF/m}$. Without the transformer, the junction of
+  \SI{50}{\ohm} and \SI{100}{\ohm} reflects $\abs\Gamma = 1/3$ at every frequency. With it, $S_{11} = 0$ at \SI{10}{GHz}
+  exactly (the code gives $9\times10^{-17}$), and $\abs{S_{11}}$ stays below $0.1$ (\SI{-20}{dB}) from \SI{8.2}{GHz} to
+  \SI{11.8}{GHz}, a relative bandwidth of $36\%$ (\cref{fig:tl-quarter}). At $2f_0$ the section is a half wavelength,
+  it repeats the \SI{100}{\ohm} load, and the reflection is back to $1/3$.
+\end{example}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.74\linewidth, height=0.42\linewidth, xlabel={frequency [\si{GHz}]},
+        ylabel={$\abs{S_{11}}$}, xmin=0, xmax=30, ymin=0, ymax=0.4, legend pos=north east, legend cell align=left]
+      \addplot[sblue, thick] table[x=f, y=s11] {../figures/data/ch02_quarter.dat};
+      \addlegendentry{quarter-wave section, \SI{70.7}{\ohm}}
+      \addplot[sred, thick, dashed] table[x=f, y=direct] {../figures/data/ch02_quarter.dat};
+      \addlegendentry{direct junction}
+      \addplot[sgray, dotted] coordinates {(0,0.1) (30,0.1)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Reflection at the input of a quarter-wave transformer from \SI{50}{\ohm} to \SI{100}{\ohm}, designed for
+    \SI{10}{GHz} (port references \SI{50}{\ohm} and \SI{100}{\ohm}), against the direct junction. The match is perfect
+    at $f_0$ and repeats at $3f_0$; dotted: $\abs{S_{11}} = 0.1$. Computed with \code{tline.line\_s}; the closed form
+    \eqref{eq:tl-Zin} agrees to $4.5\times10^{-16}$. Data: \code{book/scripts/ch02\_lossless.py}.}
+  \label{fig:tl-quarter}
+\end{figure}
+
+\begin{insummary}
+On a lossless line $V = V^+\ee^{-\jj\beta z} + V^-\ee^{\jj\beta z}$, $\beta = \omega\sqrt{LC}$, and a load reflects
+$\Gamma_L = (Z_L - Z_0)/(Z_L + Z_0)$. The interference of the two waves is a standing wave with VSWR $(1 + \abs{\Gamma_L})/(1 -
+\abs{\Gamma_L})$. A section of length $\ell$ transforms $Z_L$ into $Z_0(Z_L + \jj Z_0\tan\beta\ell)/(Z_0 + \jj Z_L\tan\beta\ell)$:
+short stubs are inductors, open stubs capacitors, and a quarter-wave section of $\sqrt{Z_1Z_2}$ matches $Z_1$ to $Z_2$
+over about a third of an octave.
+\end{insummary}
+
+%======================================================================================================================
+\section{The lossy line}
+\label{sec:tl-lossy}
+
+\subsection{The propagation constant}
+
+With losses, the same elimination as before gives $\dd^2V/\dd z^2 = ZY\,V$ with the complex number
+$ZY = (R + \jj\omega L)(G + \jj\omega C)$. Its solutions are again exponentials,
+\begin{equation}
+  V(z) = V^+\ee^{-\gamma z} + V^-\ee^{+\gamma z}, \qquad \gamma^2 = ZY ,
+  \label{eq:tl-Vlossy}
+\end{equation}
+and writing $\gamma = \alpha + \jj\beta$, the forward wave is $V^+\ee^{-\alpha z}\ee^{\jj(\omega t - \beta z)}$: it travels towards
+$+z$ and its amplitude decays as $\ee^{-\alpha z}$. The real part $\alpha$, in nepers per metre, is the \emph{attenuation
+constant}; one neper is a factor $\ee$ in amplitude, or $20\log_{10}\ee = \SI{8.686}{dB}$.
+
+\subsection{Which square root?}
+
+The equation $\gamma^2 = ZY$ has two solutions, $\pm\gamma$, and swapping them only swaps the names of the forward
+and backward waves in \cref{eq:tl-Vlossy}. We fix the choice by asking that the wave called forward decays in the
+direction it travels: $\alpha = \Real\gamma\ge0$. Does this also give $\beta\ge0$, so that the forward wave really
+travels towards $+z$? Expand the product:
+\[
+  ZY = (RG - \omega^2LC) + \jj\omega(RC + LG) .
+\]
+Its imaginary part is positive for any passive line. Now $\gamma^2 = (\alpha^2 - \beta^2) + 2\jj\alpha\beta$, so
+$2\alpha\beta = \omega(RC + LG) > 0$: $\alpha$ and $\beta$ have the same sign, and the choice $\alpha>0$ gives $\beta>0$.
+With the time convention $\ee^{+\jj\omega t}$, the forward wave is $\ee^{-\gamma z}$ with both parts of $\gamma$ positive.
+(In the physics convention the same wave is $\ee^{\mathrm ikz}$ with $k = \beta + \mathrm i\alpha$, as in
+\cref{tab:si-conventions}.)
+
+The code computes $\gamma$ as $\jj\sqrt{-ZY}$ with the principal square root (the one with non-negative real part).
+Since $-ZY$ has a negative imaginary part, its principal root lies in the fourth quadrant, $x - \jj y$ with
+$x, y\ge0$, and $\jj(x - \jj y) = y + \jj x$ has both parts non-negative, as required. The detour avoids a trap of
+floating-point arithmetic: for a lossless line $ZY = -\omega^2LC$ is a negative real number, and depending on whether
+round-off leaves its imaginary part as $+0$ or $-0$, the direct $\sqrt{ZY}$ returns $+\jj\beta$ or $-\jj\beta$; the
+root of the positive number $-ZY = \omega^2LC$ has no such ambiguity.
+
+The current follows as before from $I = -(1/Z)\,\dd V/\dd z$:
+\begin{equation}
+  I(z) = \frac{1}{Z_c}\bigl(V^+\ee^{-\gamma z} - V^-\ee^{+\gamma z}\bigr), \qquad
+  Z_c = \frac{Z}{\gamma} = \sqrt{\frac{Z}{Y}} = \sqrt{\frac{R + \jj\omega L}{G + \jj\omega C}} .
+  \label{eq:tl-Zc}
+\end{equation}
+The characteristic impedance of a lossy line is complex, and depends on frequency. At high frequency, where
+$\omega L\gg R$ and $\omega C\gg G$, it tends to the lossless $Z_0 = \sqrt{L/C}$.
+
+\subsection{An exact form, and the low-loss formula}
+
+On a good line the losses are small compared with the reactive terms. Measure them by two dimensionless numbers,
+\[
+  a = \frac{R}{\omega L}, \qquad b = \frac{G}{\omega C} .
+\]
+Factor $\jj\omega L$ out of $Z$ and $\jj\omega C$ out of $Y$: $Z = \jj\omega L(1 - \jj a)$ and $Y = \jj\omega C(1 - \jj b)$, so
+\begin{equation}
+  \gamma = \jj\omega\sqrt{LC}\,\sqrt{(1 - \jj a)(1 - \jj b)} .
+  \label{eq:tl-gamma-ab}
+\end{equation}
+Write the second square root as $x - \jj y$ with $x, y>0$. Then $\gamma = \omega\sqrt{LC}\,(y + \jj x)$: the attenuation is
+$\alpha = \omega\sqrt{LC}\,y$ and the phase constant $\beta = \omega\sqrt{LC}\,x$. Squaring $x - \jj y$ and comparing with
+$(1 - \jj a)(1 - \jj b) = (1 - ab) - \jj(a + b)$ gives two real equations:
+\begin{equation}
+  x^2 - y^2 = 1 - ab, \qquad 2xy = a + b .
+  \label{eq:tl-xy}
+\end{equation}
+
+The \emph{low-loss approximation} keeps only the first order in $a$ and $b$: $x\approx1$ and, from the second equation,
+$y\approx(a + b)/2$. Then
+\begin{equation}
+  \alpha\approx\omega\sqrt{LC}\,\frac{a + b}{2} = \frac{R}{2Z_0} + \frac{GZ_0}{2}, \qquad \beta\approx\omega\sqrt{LC} ,
+  \label{eq:tl-lowloss}
+\end{equation}
+where we used $\omega\sqrt{LC}\,R/(\omega L) = R\sqrt{C/L} = R/Z_0$ and similarly for $G$. The two terms are the
+\emph{conductor attenuation} $\alpha_c = R/(2Z_0)$ and the \emph{dielectric attenuation} $\alpha_d = GZ_0/2$. They have
+a simple meaning: a wave carrying power $P = \abs{V}^2/Z_0$ loses $R\abs{I}^2 = RP/Z_0$ per metre in the conductors and
+$G\abs{V}^2 = GZ_0P$ in the dielectric, and since the power decays as $\ee^{-2\alpha z}$, $2\alpha P$ is the sum of these
+two losses.
+
+How accurate is \cref{eq:tl-lowloss}? \Cref{eq:tl-xy} gives an exact answer, without any expansion. The approximate
+$\alpha$ is $\omega\sqrt{LC}(a + b)/2 = \omega\sqrt{LC}\,xy$ by the second equation, and the exact one is $\omega\sqrt{LC}\,y$.
+Their ratio is exactly $x$:
+\begin{equation}
+  \frac{\alpha_{\text{low-loss}}}{\alpha} = x = \frac{\beta}{\omega\sqrt{LC}} .
+  \label{eq:tl-ratio}
+\end{equation}
+The relative error of the low-loss attenuation equals the relative change of the phase constant caused by the losses.
+To find its size, set $x = 1 + \delta$ in the first equation of \eqref{eq:tl-xy}, use $y = (a + b)/(2x)$, and keep the
+second order: $1 + 2\delta - (a + b)^2/4 = 1 - ab$, so
+\begin{equation}
+  \frac{\alpha_{\text{low-loss}} - \alpha}{\alpha} = \delta = \frac{(a - b)^2}{8} + \Order(a^4 + b^4) .
+  \label{eq:tl-lowloss-error}
+\end{equation}
+The error is second order in the losses and positive: the low-loss formula slightly overestimates the attenuation.
+It vanishes when $a = b$, a case we return to below.
+
+\begin{example}[The FR-4 microstrip at \SI{16}{GHz}]\label{ex:tl-lowloss}
+  For the microstrip of \cref{ex:tl-fr4} at \SI{16}{GHz}, the loss model of \cref{sec:tl-causal} gives
+  $R = \SI{37.8}{\ohm/m}$ and $G = \SI{0.215}{S/m}$. Then $\alpha_c = 37.8/(2\times50.0) = \SI{0.38}{Np/m}$, that is
+  \SI{0.033}{dB/cm}, and $\alpha_d = 0.215\times50.0/2 = \SI{5.4}{Np/m}$, that is \SI{0.47}{dB/cm}. The loss ratios are
+  $a = 37.8/(2\pi\times16\times10^9\times301\times10^{-9}) = 0.0012$ and $b\approx0.215/(2\pi\times16\times10^9\times120\times10^{-12})
+  = 0.018$, so the low-loss formula is accurate to $(a - b)^2/8 = 3\times10^{-5}$: for board traces it is excellent.
+  A \SI{10}{cm} line loses $10\times(0.033 + 0.47) = \SI{5.0}{dB}$, of which the dielectric accounts for most.
+\end{example}
+
+\subsection{Dispersion and distortion: the Heaviside condition}
+
+A pulse keeps its shape along a line only if every frequency component is attenuated by the same factor and delayed
+by the same time, that is if $\alpha$ and the phase velocity $\omega/\beta$ are both independent of frequency. A lossless
+line satisfies both. A lossy line in general does not, for two reasons. First, $\alpha$ depends on frequency (even with
+constant $R$, $L$, $G$, $C$; see below). Second, by \cref{eq:tl-ratio}, $\beta = \omega\sqrt{LC}\,x$ with $x = 1 +
+(a - b)^2/8 + \dots$, and since $a$ and $b$ vary as $1/\omega$, the phase velocity varies with frequency: the line is
+\emph{dispersive}. Both effects distort pulses.
+
+Oliver Heaviside noticed in the 1880s that both disappear when $a = b$ at all frequencies, that is when
+\begin{equation}
+  \frac{R}{L} = \frac{G}{C} .
+  \label{eq:tl-heaviside}
+\end{equation}
+Then \cref{eq:tl-xy} is solved exactly by $x = 1$ and $y = a$: $\beta = \omega\sqrt{LC}$, and $\alpha = \omega\sqrt{LC}\,R/(\omega L)
+= R/Z_0 = \sqrt{RG}$, both exactly, at every frequency. Such a \emph{distortionless line} attenuates every component
+equally and delays all of them by $\sqrt{LC}$ per metre: pulses shrink but keep their shape. Telephone cables of the
+early twentieth century were brought towards this condition by adding inductance at regular intervals (loading
+coils), because their natural $R/L$ was much larger than $G/C$.
+
+\Cref{fig:tl-heaviside} illustrates this with constant parameters: $L$ and $C$ of the FR-4 microstrip and $R$ equal to
+the DC resistance of its strip and ground plane, \SI{0.556}{\ohm/m} (\cref{ch:skin}). With $G = 0$ (solid lines),
+$\omega L$ exceeds $R$ only above \SI{0.29}{MHz}. Below, the line behaves as a distributed resistor--capacitor network:
+the attenuation follows $\sqrt{\omega RC/2}$ (the exact value at \SI{1}{kHz} is within $0.2\%$ of it) and the phase
+velocity falls to a small fraction of $1/\sqrt{LC}$ ($70\%$ at \SI{100}{kHz}, $2.6\%$ at \SI{100}{Hz}). Above a few
+MHz both settle to their low-loss values, $\alpha = R/(2Z_0) = \SI{0.0056}{Np/m}$ and $v_p = 1/\sqrt{LC}$. With the
+Heaviside conductance $G = RC/L = \SI{0.22}{mS/m}$ (dashed), both curves are flat at every frequency, with $\alpha = R/Z_0$, twice the high-frequency value
+without $G$.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=17mm}, width=0.47\linewidth,
+        height=0.4\linewidth, xmode=log, grid=major, xlabel={frequency [\si{Hz}]}, xmin=100, xmax=1e10,
+        xtick={1e2,1e4,1e6,1e8,1e10}, legend cell align=left, legend style={font=\scriptsize}]
+      \nextgroupplot[ymode=log, ylabel={$\alpha$ [Np/m]}, ymin=1e-4, ymax=0.2, legend pos=south east,
+          title={\footnotesize (a) attenuation}]
+        \addplot[sblue, thick] table[x=f, y=a0] {../figures/data/ch02_alpha.dat};
+        \addlegendentry{$G = 0$}
+        \addplot[sred, thick, dashed] table[x=f, y=ah] {../figures/data/ch02_alpha.dat};
+        \addlegendentry{Heaviside $G = RC/L$}
+        \addplot[sgray, dotted, thick] table[x=f, y=a0ll] {../figures/data/ch02_alpha.dat};
+        \addlegendentry{$R/(2Z_0)$}
+      \nextgroupplot[ylabel={$v_p\sqrt{LC}$}, ymin=0, ymax=1.1, legend pos=south east,
+          title={\footnotesize (b) phase velocity}]
+        \addplot[sblue, thick] table[x=f, y=v0] {../figures/data/ch02_alpha.dat};
+        \addlegendentry{$G = 0$}
+        \addplot[sred, thick, dashed] table[x=f, y=vh] {../figures/data/ch02_alpha.dat};
+        \addlegendentry{Heaviside}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{A line with constant $L = \SI{301}{nH/m}$, $C = \SI{120}{pF/m}$ ($Z_0 = \SI{50}{\ohm}$) and $R = \SI{0.556}{\ohm/m}$,
+    computed exactly with \code{tline.gamma\_zc}. Solid: no dielectric loss. Below about \SI{0.3}{MHz}, where
+    $\omega L<R$, the attenuation grows as $\sqrt f$ and the phase velocity collapses: strong dispersion. At high
+    frequency both reach their low-loss values (dotted: $R/(2Z_0)$). Dashed: with the Heaviside conductance
+    $G = RC/L$ the line is distortionless, $\alpha = R/Z_0$ and $v_p = 1/\sqrt{LC}$ at all frequencies. Data:
+    \code{book/scripts/ch02\_lossy.py}.}
+  \label{fig:tl-heaviside}
+\end{figure}
+
+On a circuit board at GHz frequencies we are far to the right of \cref{fig:tl-heaviside}: $a$ and $b$ are of order
+$10^{-2}$ and the dispersion caused by \cref{eq:tl-ratio} is of order $10^{-5}$. The distortion of board channels comes
+instead from the frequency dependence of $R$ and $G$ themselves, which makes $\alpha$ grow with frequency: the high
+frequencies of the bits are attenuated more than the low ones. This is the subject of the next section.
+
+\begin{insummary}
+A lossy line carries $V^\pm\ee^{\mp\gamma z}$ with $\gamma = \sqrt{ZY}$, $\Real\gamma\ge0$ (then $\Imag\gamma\ge0$ too), and
+$Z_c = \sqrt{Z/Y}$. Exactly, $\alpha_{\text{low-loss}}/\alpha = \beta/(\omega\sqrt{LC})$, and the low-loss formula $\alpha\approx
+R/(2Z_0) + GZ_0/2$ has relative error $(a - b)^2/8$, $a = R/(\omega L)$, $b = G/(\omega C)$. The Heaviside condition
+$R/L = G/C$ makes the line distortionless; on boards, distortion comes from $R(f)$ and $G(f)$ instead.
+\end{insummary}
+
+%======================================================================================================================
+\section{Frequency-dependent losses and causality}
+\label{sec:tl-causal}
+
+\subsection{Conductor loss: a preview of the skin effect}
+
+At DC the current fills the whole cross-section of the copper strip, and the resistance per unit length of the strip
+is $1/(\sigma wt)$, with $\sigma = \SI{5.8e7}{S/m}$ the conductivity of copper and $t$ the thickness of the strip. For the
+strip of \cref{ex:tl-fr4}, $w = \SI{0.92}{mm}$ and $t = \SI{35}{\micro m}$, this is \SI{0.537}{\ohm/m}; the return current
+in the ground plane adds a little, and the total is $R_{\text{DC}} = \SI{0.556}{\ohm/m}$.
+At high frequency the current is pushed towards the surface of the conductor, into a layer whose thickness is the
+\emph{skin depth}
+\[
+  \delta_s = \sqrt{\frac{2}{\omega\mu_0\sigma}} ,
+\]
+\SI{2.1}{\micro m} in copper at \SI{1}{GHz} and \SI{0.52}{\micro m} at \SI{16}{GHz}. The current then flows in a sheet of
+thickness about $\delta_s$, and the resistance grows as $1/\delta_s$, that is as $\sqrt f$. The same physics adds a
+small \emph{internal inductance}, from the magnetic field inside the metal, which also varies as $1/\sqrt f$ at high
+frequency.
+
+The line model needs both effects in one complex number, the \emph{internal impedance} per unit length,
+\begin{equation}
+  Z_{\text{int}}(f) = R(f) + \jj\omega\bigl(L(f) - L_\infty\bigr) ,
+  \label{eq:tl-zint}
+\end{equation}
+where $L(f)$ is the total inductance per unit length and $L_\infty$ its high-frequency limit, the external inductance
+of the static problem; the series impedance of the line is $Z = \jj\omega L_\infty + Z_{\text{int}}$. A classical
+estimate gives an idea of the size: if the current flowed uniformly in a skin-depth layer on one face of the strip,
+$Z_{\text{int}}$ would tend at high frequency to $(1 + \jj)R_s/w$, with $R_s = 1/(\sigma\delta_s)$ the surface
+resistance, that is $R = \SI{36.0}{\ohm/m}$ at \SI{16}{GHz} for our strip.
+
+Computing $R(f)$ and $L(f)$ properly, including the current in the ground plane and the crowding of current at the
+edges of the strip, is the subject of \cref{ch:skin}, which solves a two-dimensional eddy-current problem on the
+cross-section. Its result for our line (\code{book/scripts/ch02\_rlgc.py}, the computation of the line model of
+\cref{ch:channel}) is $R = \SI{9.39}{\ohm/m}$ at \SI{1}{GHz}, \SI{37.8}{\ohm/m} at \SI{16}{GHz} and \SI{42.4}{\ohm/m} at
+\SI{20}{GHz}, growing as $f^{0.505}$ above \SI{5}{GHz}. The one-face estimate is only \SI{5}{\%} below the computed
+value at \SI{16}{GHz}, but partly by compensation: the strip itself dissipates $77\%$ of the loss, less than the
+estimate because the current spreads over both faces and the edges, and the ground plane the other $23\%$. Surface
+roughness, which would add loss above a few GHz, is not modelled. All the FR-4 figures of this chapter use these
+computed values, in the form of \cref{eq:tl-zint}.
+
+\subsection{Dielectric loss with a constant loss tangent}
+
+A lossy dielectric has a complex permittivity $\varepsilon_0\varepsilon_c$, $\varepsilon_c = \varepsilon' - \jj\varepsilon''$,
+and the ratio $\tand = \varepsilon''/\varepsilon'$ is its \emph{loss tangent}. For a line filled with one dielectric,
+replacing $\varepsilon'$ by $\varepsilon_c$ in the capacitance turns $\jj\omega C$ into $\jj\omega C(1 - \jj\tand) = \omega C\tand +
+\jj\omega C$: the line acquires $G = \omega C\tand$ (\cref{ch:static} derives this, and the corresponding result for
+several dielectrics). Laminate datasheets quote $\epsr$ and $\tand$ at one frequency, typically \SI{1}{GHz}; for FR-4,
+$\epsr\approx4.4$ and $\tand\approx0.02$. The simplest model keeps both constant at all frequencies. Then
+$G = \omega C\tand$ grows linearly with frequency, and so does the dielectric attenuation $\alpha_d = GZ_0/2 =
+\tfrac12\omega\sqrt{LC}\tand$.
+
+This model is simple and adequate for an insertion-loss figure at one frequency, but it is wrong in an essential way:
+it is not causal.
+
+\subsection{Why a constant loss tangent is not causal}
+
+\emph{Causality} means that a system cannot respond before it is excited. For a dielectric it means that the
+polarisation at time $t$ depends on the field at earlier times only. The mathematical consequence (a classical
+theorem of Titchmarsh) is that the permittivity, as a function of complex frequency, must be analytic in the lower
+half-plane $\Imag\omega<0$ with our convention, and its real and imaginary parts are then linked by the Kramers--Kronig
+relations: neither can be chosen freely once the other is known. In particular, a material that absorbs ($\varepsilon''
+\ne0$) must have a real part $\varepsilon'$ that changes with frequency. A constant $\varepsilon'$ with a constant $\tand$
+violates this.
+
+The violation is easy to see on the line itself. Consider a matched lossless line with only constant-$\tand$ dielectric
+loss. Its transfer function over a length $\ell$ is $\ee^{-\alpha_d\ell}\ee^{-\jj\beta\ell}$ with $\alpha_d\ell =
+\kappa\abs{\omega}$ for some constant $\kappa$ (the absolute value because the response of a real system satisfies
+$H(-\omega) = H(\omega)^*$, so its magnitude is even), and $\beta\ell = \omega\tau$. The impulse response is the inverse
+Fourier transform,
+\[
+  h(t) = \frac{1}{2\pi}\int_{-\infty}^{\infty}\ee^{-\kappa\abs\omega}\ee^{\jj\omega(t - \tau)}\,\dd\omega
+  = \frac{1}{\pi}\int_0^\infty\ee^{-\kappa\omega}\cos\bigl(\omega(t - \tau)\bigr)\,\dd\omega
+  = \frac{1}{\pi}\,\frac{\kappa}{\kappa^2 + (t - \tau)^2} ,
+\]
+using $\int_0^\infty\ee^{-\kappa\omega}\cos(\omega s)\,\dd\omega = \kappa/(\kappa^2 + s^2)$. This is a Lorentzian centred on
+the delay $\tau$ and \emph{symmetric} around it: half of the response arrives before the time $\tau$ that the
+lossless wave needs, and its tail extends to $t<0$, before the impulse was sent. A causal line would instead have a
+response that starts sharply, with a slow tail afterwards. In an eye-diagram simulation, the acausal precursor
+appears as interference from bits that have not yet been sent.
+
+\subsection{A causal model: the Djordjevic--Sarkar permittivity}
+
+The physical way out is to build the permittivity from causal pieces. The elementary causal dielectric response is a
+\emph{Debye relaxation}, the response of dipoles that align with the field with a time constant $1/\omega_r$:
+\[
+  \varepsilon(\omega) = \varepsilon_\infty + \frac{\Delta\varepsilon}{1 + \jj\omega/\omega_r} .
+\]
+Its only singularity is a pole at $\omega = \jj\omega_r$, in the upper half-plane, so it is analytic where causality
+requires. Its loss, however, is concentrated in a decade or so around $\omega_r$, whereas the loss tangent of
+glass-epoxy laminates is nearly flat over many decades. \textcite{Djordjevic2001} proposed to spread the relaxation
+frequencies uniformly on a logarithmic scale between two limits $\omega_1 = 10^{m_1}$ and $\omega_2 = 10^{m_2}$ (in
+\si{rad/s}), with equal weight per decade. Summing (integrating) Debye terms over $m = \log_{10}\omega_r$,
+\[
+  \varepsilon(\omega) = \varepsilon_\infty + \frac{\Delta\varepsilon}{m_2 - m_1}\int_{m_1}^{m_2}\frac{\dd m}{1 + \jj\omega/10^m} .
+\]
+Substitute $u = 10^m$, so $\dd m = \dd u/(u\ln10)$, and note $u(1 + \jj\omega/u) = u + \jj\omega$:
+\[
+  \int_{m_1}^{m_2}\frac{\dd m}{1 + \jj\omega/10^m} = \frac{1}{\ln10}\int_{\omega_1}^{\omega_2}\frac{\dd u}{u + \jj\omega}
+  = \log_{10}\frac{\omega_2 + \jj\omega}{\omega_1 + \jj\omega} .
+\]
+So, with $k = \Delta\varepsilon/(m_2 - m_1)$ the change of permittivity per decade,
+\begin{equation}
+  \varepsilon_c(\omega) = \varepsilon_\infty + k\log_{10}\frac{\omega_2 + \jj\omega}{\omega_1 + \jj\omega} .
+  \label{eq:tl-ds}
+\end{equation}
+Being a sum of causal terms, it is causal. Its two parts are easy to read when $\omega_1\ll\omega\ll\omega_2$. The
+imaginary part of the logarithm is the difference of the arguments of $\omega_2 + \jj\omega$ and $\omega_1 + \jj\omega$,
+$\arctan(\omega/\omega_2) - \arctan(\omega/\omega_1)\approx0 - \pi/2$; divided by $\ln10$,
+\[
+  \varepsilon''\approx k\,\frac{\pi/2}{\ln10} = 0.682\,k ,
+\]
+\emph{independent of frequency}: the nearly constant loss of FR-4. The real part is
+\[
+  \varepsilon' = \varepsilon_\infty + k\log_{10}\abs{\frac{\omega_2 + \jj\omega}{\omega_1 + \jj\omega}}
+  \approx\varepsilon_\infty + k\log_{10}\frac{\omega_2}{\omega} ,
+\]
+so $\varepsilon'$ decreases by $k$ per decade of frequency, as Kramers--Kronig demands of an absorbing material.
+
+The model has three parameters once $\omega_1$ and $\omega_2$ are chosen (the code uses \SI{1}{kHz} and \SI{1}{THz}, a common
+choice that brackets the band of interest). They are fitted to the datasheet values $\varepsilon'$ and $\tand$ at one
+frequency $f_{\text{ref}}$: the imaginary part of \cref{eq:tl-ds} at $f_{\text{ref}}$ must equal $-\varepsilon'\tand$,
+which fixes $k$, and its real part must equal $\varepsilon'$, which fixes $\varepsilon_\infty$.
+
+\begin{example}[Djordjevic--Sarkar fit of FR-4]\label{ex:tl-ds}
+  With $\varepsilon' = 4.4$ and $\tand = 0.02$ at \SI{1}{GHz}: $k = 0.129$ per decade, $\Delta\varepsilon = 9k = 1.16$ (nine
+  decades from \SI{1}{kHz} to \SI{1}{THz}) and $\varepsilon_\infty = 4.01$. Check: $\varepsilon''\approx0.682\times0.129 =
+  0.088 = 4.4\times0.02$. The model then predicts $\varepsilon' = 4.79$ at \SI{1}{MHz}, $4.27$ at \SI{10}{GHz} and $4.18$ at
+  \SI{50}{GHz}, while $\tand$ stays between $0.018$ and $0.0205$ from \SI{1}{MHz} to \SI{100}{GHz} (\cref{fig:tl-ds}).
+\end{example}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=17mm}, width=0.47\linewidth,
+        height=0.38\linewidth, xmode=log, grid=major, xlabel={frequency [\si{Hz}]}, xmin=1e6, xmax=1e11,
+        xtick={1e6,1e7,1e8,1e9,1e10,1e11}, legend cell align=left, legend style={font=\scriptsize}]
+      \nextgroupplot[ylabel={$\varepsilon'$}, ymin=4.0, ymax=4.9, legend pos=north east,
+          title={\footnotesize (a) real part}]
+        \addplot[sblue, thick] table[x=f, y=eds] {../figures/data/ch02_ds.dat};
+        \addlegendentry{Djordjevic--Sarkar}
+        \addplot[sred, thick, dashed] table[x=f, y=ec] {../figures/data/ch02_ds.dat};
+        \addlegendentry{constant}
+      \nextgroupplot[ylabel={$\tand$}, ymin=0.015, ymax=0.022, legend pos=south east,
+          yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=3},
+          title={\footnotesize (b) loss tangent}]
+        \addplot[sblue, thick] table[x=f, y=tds] {../figures/data/ch02_ds.dat};
+        \addlegendentry{Djordjevic--Sarkar}
+        \addplot[sred, thick, dashed] table[x=f, y=tc] {../figures/data/ch02_ds.dat};
+        \addlegendentry{constant}
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{FR-4 permittivity fitted to $\varepsilon' = 4.4$, $\tand = 0.02$ at \SI{1}{GHz}. The causal
+    Djordjevic--Sarkar model (relaxations spread from \SI{1}{kHz} to \SI{1}{THz}) keeps the loss tangent within $10\%$ of
+    $0.02$ over five decades, and makes $\varepsilon'$ fall by $0.129$ per decade, as causality requires. The constant
+    model (dashed) has the same values at \SI{1}{GHz} but is not causal. Data: \code{book/scripts/ch02\_fr4.py}.}
+  \label{fig:tl-ds}
+\end{figure}
+
+\subsection{From the substrate permittivity to the line}
+
+A microstrip has two dielectrics, the substrate and the air, and only the substrate is dispersive. Re-solving the
+electrostatic problem of \cref{ch:fem-static} at every frequency with the new substrate permittivity would be
+expensive. The code instead uses the fact that the capacitance of the line is, to first order, an affine function of
+the substrate permittivity. It is $C_0$ when the substrate is replaced by air ($\varepsilon = 1$) and $C$ at the
+reference permittivity $\varepsilon'_{\text{ref}}$; interpolating linearly between these two points,
+\begin{equation}
+  Y(f) = \jj\omega\Bigl[C_0 + (C - C_0)\,\frac{\varepsilon_c(f) - 1}{\varepsilon'_{\text{ref}} - 1}\Bigr] .
+  \label{eq:tl-Yf}
+\end{equation}
+For a single line this is the \emph{filling factor} picture of \cref{ch:static}: a fixed fraction $q$ of the electric
+energy is stored in the substrate, and $\epseff = 1 + q(\epsr - 1)$. \Cref{eq:tl-Yf} is exact for a line filled with one
+dielectric, and first order in the change of substrate permittivity otherwise; since $\varepsilon'$ changes by a few
+per cent over the band, the neglected second-order term is small. It is causal because it is an affine function of the
+causal $\varepsilon_c(f)$. Its imaginary part provides the frequency-dependent $G(f)$, its real part a slowly
+decreasing $C(f)$.
+
+\subsection{The FR-4 line with both loss models}
+
+\Cref{fig:tl-atten} separates the two contributions to the attenuation of the \SI{50}{\ohm} microstrip, computed exactly
+from $\gamma$ with only one loss present at a time. The conductor part (the computed $R(f)$ of \cref{ch:skin}, through
+\cref{eq:tl-zint}) grows as $\sqrt f$, the dielectric part almost linearly; above about \SI{70}{MHz} the dielectric
+dominates. Its share grows with frequency: the conductor accounts for $22\%$ of the attenuation at \SI{1}{GHz} but only
+$7\%$ at \SI{16}{GHz}, \SI{0.033}{dB/cm} against \SI{0.47}{dB/cm}. On this lossy laminate the dielectric decides the loss;
+on the low-loss laminates of faster links ($\tand$ of a few thousandths) the two are comparable. The low-loss estimates
+$R/(2Z_0)$ and $GZ_0/2$ lie on top of the exact curves.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.72\linewidth, height=0.44\linewidth, xlabel={frequency [\si{GHz}]},
+        ylabel={attenuation [dB/cm]}, xmin=0, xmax=50, ymin=0, ymax=1.7, legend pos=north west, legend cell align=left]
+      \addplot[sgray, thick] table[x=f, y=ab] {../figures/data/ch02_atten.dat};
+      \addlegendentry{both losses}
+      \addplot[sblue, thick] table[x=f, y=ad] {../figures/data/ch02_atten.dat};
+      \addlegendentry{dielectric only, $\alpha_d$}
+      \addplot[sred, thick] table[x=f, y=ac] {../figures/data/ch02_atten.dat};
+      \addlegendentry{conductor only, $\alpha_c$}
+      \addplot[sblue, densely dotted, thick] table[x=f, y=adll] {../figures/data/ch02_atten.dat};
+      \addlegendentry{$GZ_0/2$}
+      \addplot[sred, densely dotted, thick] table[x=f, y=acll] {../figures/data/ch02_atten.dat};
+      \addlegendentry{$R/(2Z_0)$}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Attenuation of the \SI{50}{\ohm} FR-4 microstrip ($w = \SI{0.92}{mm}$, $h = \SI{0.5}{mm}$) split into its two
+    causes. Dielectric: Djordjevic--Sarkar with $\tand = 0.02$ at \SI{1}{GHz}, through \cref{eq:tl-Yf}. Conductor: strip
+    and ground plane, $R(f)$ and $L(f)$ from the eddy-current solver of \cref{ch:skin}, through \eqref{eq:tl-zint}. Solid: exact $\Real\gamma$
+    with one loss at a time (grey: both). Dotted: the low-loss estimates, indistinguishable at this scale. Data:
+    \code{book/scripts/ch02\_fr4.py}.}
+  \label{fig:tl-atten}
+\end{figure}
+
+How different are the two dielectric models on a real line? In magnitude, hardly at all.
+\Cref{fig:tl-causal}a shows $\abs{S_{21}}$ of a \SI{10}{cm} line: at \SI{16}{GHz} the causal model gives \SI{-5.06}{dB},
+the constant one \SI{-5.04}{dB}, and they differ by \SI{0.14}{dB} at \SI{50}{GHz}. The difference is in the phase. With
+the causal model, $\varepsilon'$ decreases with frequency, the high frequencies travel faster, and the phase delay
+decreases from \SI{1.8}{ps} more than the static delay of \SI{602}{ps} at \SI{1}{GHz} to \SI{9.2}{ps} less at
+\SI{16}{GHz}; the constant model has no such dispersion. \Cref{fig:tl-causal}b shows what this does in time: the
+impulse response of the constant model has a symmetric, Lorentzian-like foot that reaches back to $t<0$, with
+$1.6\times10^{-7}$ of its energy before $t = 0$ and $\abs{h}$ at $t = 0$ equal to $8.5\times10^{-5}$ of its peak. The causal
+model gives $1.8\times10^{-9}$ and $1.3\times10^{-6}$, about a hundred times less, at the level of the numerical errors
+of the computation (the transfer function is cut off at the highest frequency of the grid, \SI{1}{THz}, and the
+conductor's $R(f)$ and $L(f)$ are interpolated linearly between the frequencies of the eddy-current table). Its response starts with a steep
+front and is followed by a long tail: the shape a causal lossy line must have.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=17mm}, width=0.47\linewidth,
+        height=0.4\linewidth, grid=major, legend cell align=left, legend style={font=\scriptsize}]
+      \nextgroupplot[xlabel={frequency [\si{GHz}]}, ylabel={phase delay $-$ \SI{602}{ps} [ps]}, xmin=0, xmax=50,
+          ymin=-16, ymax=6, legend pos=south west, title={\footnotesize (a) phase delay}]
+        \addplot[sblue, thick] table[x=f, y=pds] {../figures/data/ch02_s21.dat};
+        \addlegendentry{Djordjevic--Sarkar}
+        \addplot[sred, thick, dashed] table[x=f, y=pct] {../figures/data/ch02_s21.dat};
+        \addlegendentry{constant $\tand$}
+        \node[font=\scriptsize, anchor=north east, align=right, fill=white, inner sep=1.5pt] at (rel axis cs:0.97,0.97)
+          {$\abs{S_{21}}$ at \SI{16}{GHz}:\\ \SI{-5.06}{dB} / \SI{-5.04}{dB}};
+      \nextgroupplot[xlabel={time [\si{ns}]}, ylabel={$\abs{h(t)}/\max\abs h$}, ymode=log, xmin=-0.3, xmax=1.2,
+          ymin=1e-8, ymax=2, ytick={1e-8,1e-6,1e-4,1e-2,1}, legend pos=north west,
+          title={\footnotesize (b) impulse response}]
+        \addplot[sblue, thick] table[x=t, y=ds] {../figures/data/ch02_impulse.dat};
+        \addlegendentry{Djordjevic--Sarkar}
+        \addplot[sred, thick, dashed] table[x=t, y=ct] {../figures/data/ch02_impulse.dat};
+        \addlegendentry{constant $\tand$}
+        \addplot[black, thin] coordinates {(0,1e-8) (0,2)};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{A \SI{10}{cm} FR-4 microstrip with the causal and the constant dielectric models (same values at \SI{1}{GHz}).
+    (a) Phase delay minus the static delay $\ell\sqrt{\epseff}/c_0 = \SI{602}{ps}$: the causal model is dispersive, the
+    constant one is not; the magnitudes of $S_{21}$ differ by only \SI{0.02}{dB} at \SI{16}{GHz}. (b) Impulse response on a
+    logarithmic scale; the vertical line is $t = 0$, when the impulse is sent. The constant-$\tand$ response has a foot
+    that starts before $t = 0$; the causal one rises steeply from the numerical floor. Data:
+    \code{book/scripts/ch02\_fr4.py}.}
+  \label{fig:tl-causal}
+\end{figure}
+
+\begin{insummary}
+Conductor loss grows as $\sqrt f$ (skin effect, computed in \cref{ch:skin}); dielectric loss grows about linearly
+and dominates on FR-4 above about \SI{70}{MHz}. A constant $\tand$ with constant $\varepsilon'$ is not causal: its impulse response
+is a symmetric Lorentzian that starts before the input. The Djordjevic--Sarkar model, a log-uniform spread of Debye
+relaxations, $\varepsilon_c = \varepsilon_\infty + k\log_{10}((\omega_2 + \jj\omega)/(\omega_1 + \jj\omega))$, keeps $\tand$ nearly
+flat, makes $\varepsilon'$ fall by $k$ per decade, and is causal. It changes $\abs{S_{21}}$ very little but the phase and
+the time response visibly.
+\end{insummary}
+
+%======================================================================================================================
+\section{The line as a two-port}
+\label{sec:tl-twoport}
+
+\subsection{The chain matrix of a line section}
+
+To put a line section into a channel we need its relation between the voltage and current at its two ends. Take a
+section from $z = 0$ to $z = \ell$, and write $V_1, I_1$ at $z = 0$ (current into the section) and $V_2, I_2$ at $z = \ell$
+(current \emph{out of} the section, continuing towards $+z$). With \cref{eq:tl-Vlossy,eq:tl-Zc} at $z = \ell$, the two
+waves can be expressed through the far-end quantities: adding and subtracting $Z_cI_2$,
+\[
+  V^+\ee^{-\gamma\ell} = \tfrac12(V_2 + Z_cI_2), \qquad V^-\ee^{+\gamma\ell} = \tfrac12(V_2 - Z_cI_2) .
+\]
+At $z = 0$, $V_1 = V^+ + V^-$ and $I_1 = (V^+ - V^-)/Z_c$. Substituting, and collecting $(\ee^{\gamma\ell}\pm\ee^{-\gamma\ell})/2$
+into $\cosh$ and $\sinh$,
+\begin{equation}
+  \begin{pmatrix} V_1\\ I_1\end{pmatrix} = \begin{pmatrix} A & B\\ C & D\end{pmatrix}\begin{pmatrix} V_2\\ I_2\end{pmatrix}
+  = \begin{pmatrix} \cosh\gamma\ell & Z_c\sinh\gamma\ell\\ \sinh(\gamma\ell)/Z_c & \cosh\gamma\ell\end{pmatrix}
+  \begin{pmatrix} V_2\\ I_2\end{pmatrix} .
+  \label{eq:tl-abcd}
+\end{equation}
+This is the \emph{chain} or \emph{ABCD matrix} of the section. Its use is that the output quantities of one two-port
+are the input quantities of the next, so the chain matrix of a cascade is the product of the chain matrices. Its
+determinant is $\cosh^2 - \sinh^2 = 1$, the form reciprocity takes for chain matrices, and $A = D$ because the section
+is symmetric. For a lossless section $\gamma\ell = \jj\beta\ell$, and the entries become $\cos\beta\ell$, $\jj Z_0\sin\beta\ell$,
+$\jj\sin(\beta\ell)/Z_0$.
+
+\subsection{The S-matrix of a line section}
+
+To convert the chain matrix to S-parameters on a real reference $R_0$ at both ports, terminate port 2 in a matched
+load, so $V_2 = R_0I_2$ and no wave enters port 2. Port 1 then has $V_1 = (AR_0 + B)I_2$ and $I_1 = (CR_0 + D)I_2$. With
+the waves of \cref{eq:si-waves}, $a_1 = (V_1 + R_0I_1)/(2\sqrt{R_0})$, $b_1 = (V_1 - R_0I_1)/(2\sqrt{R_0})$, and at port 2
+(where the current into the block is $-I_2$) $b_2 = (V_2 + R_0I_2)/(2\sqrt{R_0}) = \sqrt{R_0}\,I_2$. Dividing,
+\begin{equation}
+  S_{21} = \frac{2}{A + B/R_0 + CR_0 + D}, \qquad S_{11} = \frac{A + B/R_0 - CR_0 - D}{A + B/R_0 + CR_0 + D} .
+  \label{eq:tl-abcd2s}
+\end{equation}
+For the line section, with $A = D = \cosh\gamma\ell$,
+\begin{equation}
+  \begin{gathered}
+  S_{21} = \frac{2}{2\cosh\gamma\ell + (Z_c/R_0 + R_0/Z_c)\sinh\gamma\ell}, \\
+  S_{11} = \frac{(Z_c/R_0 - R_0/Z_c)\sinh\gamma\ell}{2\cosh\gamma\ell + (Z_c/R_0 + R_0/Z_c)\sinh\gamma\ell} .
+  \end{gathered}
+  \label{eq:tl-Sline}
+\end{equation}
+If the line is matched to the reference, $Z_c = R_0$, then $S_{11} = 0$ and $S_{21} = 1/(\cosh\gamma\ell + \sinh\gamma\ell) =
+\ee^{-\gamma\ell}$, the result of \cref{ex:si-matched}.
+
+\begin{example}[A mismatched quarter-wave section]\label{ex:tl-mismatch}
+  A lossless section with $L = \SI{300}{nH/m}$ and $C = \SI{80}{pF/m}$ has $Z_c = \SI{61.2}{\ohm}$; on \SI{50}{\ohm} ports
+  $Z_c/R_0 = 1.225$ and $R_0/Z_c = 0.816$. At the frequency where it is a quarter wavelength long, $\cosh\gamma\ell =
+  \cos(\pi/2) = 0$ and $\sinh\gamma\ell = \jj$, so $S_{11} = (1.225 - 0.816)/(1.225 + 0.816) = 0.20$ and $S_{21} = 2/(2.041\jj)
+  = -0.98\jj$. Check: $0.20^2 + 0.98^2 = 1.00$, as a lossless two-port must give. The input-impedance formula agrees:
+  the quarter wave inverts the \SI{50}{\ohm} load into $61.2^2/50 = \SI{75}{\ohm}$, which reflects $(75 - 50)/(75 + 50) =
+  0.20$.
+\end{example}
+
+\subsection{How the code computes it: no growing exponentials}
+
+\Cref{eq:tl-Sline} contains $\cosh\gamma\ell$ and $\sinh\gamma\ell$, which grow as $\ee^{\alpha\ell}$ and overflow for long lossy
+lines at high frequency (a \SI{20}{cm} FR-4 line has $\alpha\ell\approx40$ near \SI{500}{GHz}, a frequency reached by
+the fine time grids of \cref{ch:channel}), and the ratio of two huge numbers loses accuracy, as the transfer matrices of
+\cref{sec:si-cascade} did. The function \code{tline.line\_s} therefore never forms them. It writes the backward wave
+with its amplitude at the far end, $W = V^-\ee^{+\gamma\ell}$, and uses only the decaying factor $E = \ee^{-\gamma\ell}$:
+\[
+  V_1 = V^+ + EW,\quad Z_cI_1 = V^+ - EW,\qquad V_2 = EV^+ + W,\quad Z_cI_2 = EV^+ - W .
+\]
+The four port quantities are linear in the two amplitudes $V^+$ and $W$ with bounded coefficients; the port waves
+$a$ and $b$ are linear in the port quantities; and $\Mat S$ is the matrix that maps the incident to the outgoing waves,
+computed by solving one small linear system. Check 14 compares this route with \cref{eq:tl-abcd2s} and with an
+independent library (\cref{sec:tl-verification}).
+
+\begin{insummary}
+A section of length $\ell$ has chain matrix $\bigl(\begin{smallmatrix}\cosh\gamma\ell & Z_c\sinh\gamma\ell\\
+\sinh(\gamma\ell)/Z_c & \cosh\gamma\ell\end{smallmatrix}\bigr)$, and on references $R_0$, $S_{21} = 2/(A + B/R_0 + CR_0 + D)$;
+a matched section gives $S_{21} = \ee^{-\gamma\ell}$, $S_{11} = 0$. The code computes $\Mat S$ from decaying exponentials
+only, so long lossy lines neither overflow nor lose digits.
+\end{insummary}
+
+%======================================================================================================================
+\section{Coupled lines and crosstalk}
+\label{sec:tl-coupled}
+
+\subsection{Two signal conductors over a ground}
+
+A differential pair, or two neighbouring single-ended traces, consists of two signal conductors over a common ground.
+Each slice of the line now has two series branches and two shunt branches, and they are coupled. The magnetic flux
+linked with conductor 1 depends on both currents, $\Psi_1 = L_{11}I_1 + L_{12}I_2$: $L_{11}$ is the self-inductance per
+unit length of line 1 and $L_{12}$ the \emph{mutual inductance}, the flux linked with line 1 per ampere in line 2.
+Likewise the charge on conductor 1 depends on both voltages, $Q_1 = C_{11}V_1 + C_{12}V_2$, with the capacitance matrix
+of \cref{ch:static}: $C_{11}$ is positive and $C_{12}$ negative (raising line 2 to a positive voltage, with line 1 held
+at zero, draws negative charge onto line 1). Repeating the derivation of \cref{sec:tl-ladder} conductor by conductor
+gives the same telegrapher equations, with vectors and matrices:
+\begin{equation}
+  \frac{\dd\vec V}{\dd z} = -\Mat Z\vec I, \quad \frac{\dd\vec I}{\dd z} = -\Mat Y\vec V, \qquad
+  \Mat Z = \Mat R + \jj\omega\Mat L, \quad \Mat Y = \Mat G + \jj\omega\Mat C ,
+  \label{eq:tl-tel-matrix}
+\end{equation}
+where $\vec V = (V_1, V_2)$, $\vec I = (I_1, I_2)$ and every matrix is $2\times2$ and symmetric.
+
+\subsection{The symmetric pair: even and odd modes}
+
+For two identical lines, $Z_{11} = Z_{22}$ and $Y_{11} = Y_{22}$. Write out the first equation of
+\eqref{eq:tl-tel-matrix} for each line:
+\[
+  \frac{\dd V_1}{\dd z} = -(Z_{11}I_1 + Z_{12}I_2), \qquad \frac{\dd V_2}{\dd z} = -(Z_{12}I_1 + Z_{11}I_2) .
+\]
+Adding them, and subtracting them,
+\[
+  \frac{\dd(V_1 + V_2)}{\dd z} = -(Z_{11} + Z_{12})(I_1 + I_2), \qquad
+  \frac{\dd(V_1 - V_2)}{\dd z} = -(Z_{11} - Z_{12})(I_1 - I_2) .
+\]
+The same holds for the second equation with $\Mat Y$. The sum and the difference therefore obey two \emph{independent}
+scalar telegrapher equations. The \emph{even mode} (both lines at the same voltage, $V_1 = V_2$) is a single line with
+series impedance $Z_{11} + Z_{12}$ and shunt admittance $Y_{11} + Y_{12}$; the \emph{odd mode} ($V_1 = -V_2$) is a single
+line with $Z_{11} - Z_{12}$ and $Y_{11} - Y_{12}$. Everything of the previous sections applies to each mode separately.
+For a lossless pair, the impedance seen by each line in each mode is
+\[
+  Z_e = \sqrt{\frac{L_{11} + L_{12}}{C_{11} + C_{12}}}, \qquad Z_o = \sqrt{\frac{L_{11} - L_{12}}{C_{11} - C_{12}}} ,
+\]
+and the speeds are $1/\sqrt{(L_{11}\pm L_{12})(C_{11}\pm C_{12})}$. For the coupled microstrips of \cref{ex:qs-coupled}
+(strips and gap equal to the substrate thickness, \SI{0.5}{mm} of FR-4), $Z_e = \SI{80.7}{\ohm}$ and $Z_o = \SI{60.6}{\ohm}$,
+with effective permittivities $3.39$ and $2.88$: the odd mode, with more of its field in the air above the gap, is
+faster.
+
+For lines that are not identical, or for more than two conductors, the same idea works with the eigenvectors of the
+matrix $\Mat Z\Mat Y$ in place of $(1, 1)$ and $(1, -1)$: in the basis of these \emph{modes} the equations decouple
+into scalar lines, each with its own $\gamma_k$ \parencite[ch.~7]{Paul2008}. The code (\code{tline.modes}) always
+uses this general decomposition and recovers the even and odd modes for a symmetric pair, which check 14 verifies.
+
+\subsection{Crosstalk}
+
+Drive line 1 with a step, keep line 2 quiet, and terminate all four ends in (nearly) matched loads. Some of the
+signal appears on line 2, at both of its ends (\cref{fig:tl-xtalk-setup}). Physically there are two coupling paths.
+The changing voltage of line 1 drives a displacement current through the mutual capacitance into line 2, proportional
+to $\dd V_1/\dd t$, which splits and flows towards both ends of line 2 with the same sign. The changing current of
+line 1 induces through the mutual inductance a series voltage in line 2, proportional to $\dd I_1/\dd t$. This voltage
+drives a current that circulates around the loop formed by line 2 and its two terminations: it leaves line 2 at one end
+and enters it at the other, so it has opposite signs at the two ends. Its sign (Lenz's law) is such that it adds to
+the capacitive part at the near end and subtracts from it at the far end. Hence two kinds of crosstalk with different
+laws.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=1cm, y=1cm]
+    \draw[thick] (0,1) -- (8,1); \draw[thick] (0,0) -- (8,0);
+    \node[font=\scriptsize, anchor=east] at (-0.6,1) {line 1}; \node[font=\scriptsize, anchor=east] at (-0.6,0) {line 2};
+    \draw[thick] (-0.5,1) -- (0,1); \draw (-0.5,1) circle (0.0);
+    \draw[thick, fill=white] (-0.35,0.85) rectangle (-0.05,1.15);
+    \node[font=\tiny] at (-0.2,1.0) {$\sim$};
+    \foreach \x/\y in {8/1, 8/0, 0/0} \draw[thick, fill=sgray!25] (\x-0.1,\y-0.15) rectangle (\x+0.1,\y+0.15);
+    \draw[-{Stealth[length=1.6mm]}, sblue, thick] (1,1.35) -- node[above, font=\scriptsize] {step} (3,1.35);
+    \draw[-{Stealth[length=1.6mm]}, sred, thick] (2.5,-0.45) -- node[below, font=\scriptsize] {near-end crosstalk (NEXT)} (0.4,-0.45);
+    \draw[-{Stealth[length=1.6mm]}, sgreen!70!black, thick] (5.5,-0.45) -- node[below, font=\scriptsize] {far-end crosstalk (FEXT)} (7.6,-0.45);
+    \node[font=\scriptsize] at (4,0.5) {coupling $k_L$, $k_C$ over the length $\ell$};
+    \node[font=\scriptsize, anchor=west] at (8.2,1) {port 3}; \node[font=\scriptsize, anchor=west] at (8.2,0) {port 4};
+    \node[font=\scriptsize, anchor=east] at (-0.6,1.35) {port 1};
+    \node[font=\scriptsize, anchor=east] at (-0.6,-0.35) {port 2};
+  \end{tikzpicture}
+  \caption{Crosstalk between two coupled lines terminated in matched loads (grey). A step launched on line 1 at port 1
+    produces a long, low plateau at the near end of line 2 (port 2) and a short pulse at its far end (port 4), which
+    arrives together with the step at port 3.}
+  \label{fig:tl-xtalk-setup}
+\end{figure}
+
+The \emph{near-end crosstalk} is produced continuously as the step travels along line 1: every slice sends back a little
+signal, which takes the same time to return. The near end of line 2 therefore sees a plateau that starts when the step
+is launched and lasts for a round trip, $2T_d$ with $T_d = \ell/v_p$. For weak coupling and matched terminations its
+height, relative to the incident step, is
+\[
+  K_b = \frac{k_L + k_C}{4}, \qquad k_L = \frac{L_{12}}{L_{11}},\quad k_C = -\frac{C_{12}}{C_{11}} ,
+\]
+the sum of the inductive and capacitive coupling coefficients. It does not grow with the length, only its duration does.
+
+The \emph{far-end crosstalk} travels with the step: every slice adds its contribution to a wave that moves forward
+together with the signal and arrives with it at time $T_d$. Its size grows in proportion to the length and to the
+steepness of the edge. The cleanest way to obtain it uses the modes. A step $u(t)$ on line 1 alone is half an even
+excitation plus half an odd one, and on a matched pair the far end of line 2 receives
+$\tfrac12[u(t - T_e) - u(t - T_o)]$, the difference of the two modes' arrivals at their own delays $T_e$, $T_o$. When the
+delays are close, this is $\tfrac12(T_o - T_e)\,u'(t - T_d)$: a pulse shaped like the derivative of the edge. Expanding
+$T_{e,o} = \ell\sqrt{(L_{11}\pm L_{12})(C_{11}\pm C_{12})}$ to first order in $k_L$ and $k_C$ gives
+$T_o - T_e\approx-T_d(k_L - k_C)$, hence
+\begin{equation}
+  V_{\text{FE}}(t)\approx-\frac{k_L - k_C}{2}\,T_d\,\frac{\dd u}{\dd t}(t - T_d) .
+  \label{eq:tl-fext}
+\end{equation}
+In a homogeneous dielectric (a stripline) $\Mat L\Mat C = \mu\varepsilon\Mat I$ forces $k_L = k_C$, both modes travel at the
+same speed, and the far-end crosstalk vanishes. In a microstrip $k_L > k_C$ because part of the electric coupling goes
+through the air, and the far-end crosstalk is negative and grows with length.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[sifem, width=0.78\linewidth, height=0.46\linewidth, xlabel={time [\si{ns}]},
+        ylabel={voltage / incident step}, xmin=-0.2, xmax=1.0, ymin=-0.14, ymax=0.1, legend pos=south east,
+        legend cell align=left, legend style={font=\scriptsize},
+        yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2}]
+      \addplot[sred, thick] table[x=t, y=near] {../figures/data/ch02_xtalk.dat};
+      \addlegendentry{near end of line 2 (port 2)}
+      \addplot[sred, densely dotted, thick] table[x=t, y=nearp] {../figures/data/ch02_xtalk.dat};
+      \addlegendentry{weak coupling: $K_b$ for $2T_d$}
+      \addplot[sgreen!70!black, thick] table[x=t, y=far] {../figures/data/ch02_xtalk.dat};
+      \addlegendentry{far end of line 2 (port 4)}
+      \addplot[sgreen!70!black, densely dotted, thick] table[x=t, y=farp] {../figures/data/ch02_xtalk.dat};
+      \addlegendentry{weak coupling: \cref{eq:tl-fext}}
+      \addplot[sgray, thin] coordinates {(-0.2,0) (1.0,0)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Crosstalk of a step (rise time \SI{100}{ps}) between the coupled FR-4 microstrips of \cref{ex:qs-coupled},
+    \SI{5}{cm} long, lossless, all ports on $R = \sqrt{Z_eZ_o} = \SI{69.9}{\ohm}$. Solid: computed from the four-port S-matrix
+    of \code{tline.line\_s}; dotted: the weak-coupling formulas. The near-end plateau lasts a round trip
+    ($2T_d = \SI{590}{ps}$); the far-end pulse arrives with the step at $T_d = \SI{295}{ps}$. Data:
+    \code{book/scripts/ch02\_coupled.py}.}
+  \label{fig:tl-xtalk}
+\end{figure}
+
+\begin{example}[Crosstalk of the FR-4 pair]\label{ex:tl-xtalk}
+  For the pair of \cref{ex:qs-coupled}, $L_{11} = \SI{419.5}{nH/m}$, $L_{12} = \SI{76.2}{nH/m}$, so $k_L = 0.182$, and
+  $k_C = 8.66/84.80 = 0.102$. The near-end coefficient is $K_b = (0.182 + 0.102)/4 = 0.071$: a \SI{1}{V} step produces
+  \SI{71}{mV} at the near end of the quiet line. Over \SI{5}{cm} ($T_d = \SI{295}{ps}$) with a \SI{100}{ps} edge, whose
+  steepest slope for a Gaussian edge is \SI{10.2}{V/ns}, \cref{eq:tl-fext} predicts a far-end pulse of
+  $-(0.182 - 0.102)/2\times0.295\times10.2 = \SI{-0.12}{V}$ per volt. \Cref{fig:tl-xtalk} compares both predictions with
+  the full four-port computation: the near-end plateau is $0.0714$ (prediction $0.0709$; the exact even/odd value for
+  these terminations is $(\sqrt{Z_e} - \sqrt{Z_o})/(\sqrt{Z_e} + \sqrt{Z_o}) = 0.0714$), and the far-end pulse reaches
+  $-0.1198$ at \SI{295}{ps} (prediction $-0.1199$). The far-end crosstalk is larger than the near-end one here, and would
+  double for a \SI{10}{cm} line or an edge twice as fast.
+\end{example}
+
+\begin{insummary}
+Coupled lines obey the telegrapher equations with matrices $\Mat Z$, $\Mat Y$; a symmetric pair splits into an even
+mode ($Z_{11} + Z_{12}$, $Y_{11} + Y_{12}$) and an odd mode ($Z_{11} - Z_{12}$, $Y_{11} - Y_{12}$), each a scalar line. A step
+on one line gives a near-end plateau $K_b = (k_L + k_C)/4$ lasting $2T_d$, and a far-end pulse $-\tfrac12(k_L - k_C)T_d\,
+\dd u/\dd t$ that grows with length and vanishes in a homogeneous dielectric.
+\end{insummary}
+
+%======================================================================================================================
+\section{Where \texorpdfstring{$R$}{R}, \texorpdfstring{$L$}{L}, \texorpdfstring{$G$}{G}, \texorpdfstring{$C$}{C} come from, and the code}
+\label{sec:tl-code}
+
+Everything in this chapter took $R$, $L$, $G$ and $C$ (or their matrices) as given. The next three chapters compute
+them. \Cref{ch:static} shows that, because the cross-section is small compared with the wavelength, $C$ and $G$ are the
+capacitance and leakage of a two-dimensional electrostatic problem, and that $L$ follows from the capacitance $C_0$ of
+the same cross-section in vacuum, $\Mat L = \mu_0\varepsilon_0\Mat C_0^{-1}$; it works the simple cases by hand.
+\Cref{ch:fem-static} computes them for arbitrary cross-sections with finite elements. \Cref{ch:skin} computes $R(f)$ and
+the internal inductance from a two-dimensional eddy-current problem: the internal impedance
+\eqref{eq:tl-zint} used for the FR-4 figures of this chapter.
+
+The line model of this chapter is implemented in the module \code{tline}, summarised in \cref{tab:tl-code}. It
+handles one line or $N$ coupled lines with the same functions (a single line is the case $N = 1$), and frequency
+tables of RLGC matrices. \Cref{ch:channel} uses it to build the channel.
+
+\begin{table}[t]
+  \centering\small
+  \caption{The module \code{tline} (transmission-line model). $F$ frequencies, $N$ conductors; ports of a line
+    section: $1,\dots,N$ at $z = 0$, $N+1,\dots,2N$ at $z = \ell$.}
+  \label{tab:tl-code}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{56mm}X@{}}
+    \toprule
+    Function & What it does (equation)\\
+    \midrule
+    \code{zy\_from\_rlgc}, \code{table\_zy} & $\Mat Z = \Mat R + \jj\omega\Mat L$, $\Mat Y = \Mat G + \jj\omega\Mat C$ from constants or
+      interpolated tables \eqref{eq:tl-tel}\\
+    \code{modes}, \code{gamma\_zc} & modal decomposition of $\Mat Z\Mat Y$; $\gamma_k = \jj\sqrt{-\lambda_k}$; $Z_c$ matrix
+      \eqref{eq:tl-Zc}\\
+    \code{low\_loss\_alpha} & $R/(2Z_0) + GZ_0/2$ \eqref{eq:tl-lowloss}\\
+    \code{abcd}, \code{abcd\_to\_s} & chain matrix \eqref{eq:tl-abcd}; its conversion to S \eqref{eq:tl-abcd2s}\\
+    \code{line\_s} & S-matrix of a section from decaying exponentials only (\cref{sec:tl-twoport})\\
+    \code{cascade}, \code{shift\_reference} & star product \eqref{eq:si-star}; moving reference planes along matched
+      feeds\\
+    \code{to\_mixed\_mode} & single-ended four-port to differential and common-mode S-parameters\\
+    \code{djordjevic\_sarkar}, \code{constant\_tand} & causal \eqref{eq:tl-ds} and non-causal substrate permittivity\\
+    \code{skin\_impedance\_placeholder} & one-face estimate $R_{\text{DC}}\sqrt{1 + \jj f/f_d}$ of the internal impedance
+      (superseded by the eddy-current table of \cref{ch:skin}, kept for quick estimates)\\
+    \code{microstrip\_zy} & $\Mat Z(f)$, $\Mat Y(f)$ of a microstrip from a static solve and \eqref{eq:tl-Yf}\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{insummary}
+$L$, $C$, $G$ come from 2D electrostatics (\cref{ch:static,ch:fem-static}), $R$ and the internal inductance from 2D
+eddy currents (\cref{ch:skin}). The module \code{tline} turns them into $\gamma$, $Z_c$ and S-matrices for one or many
+coupled lines.
+\end{insummary}
+
+%======================================================================================================================
+\section{Verification: check 14}
+\label{sec:tl-verification}
+
+Check 14 (\code{checks/check\_14\_tline\_model.py}) tests \code{tline} against closed forms and exact identities, with
+the targets written into the script before its first run. All quantities are exact for the model, so the identities
+are tested at the level of round-off, with a target of $10^{-12}$; the low-loss formula, an asymptotic expansion, is
+tested against its derived error instead. The test lines are a single line with $L = \SI{300}{nH/m}$, $C = \SI{80}{pF/m}$
+($Z_c = \SI{61.2}{\ohm}$, deliberately mismatched to \SI{50}{\ohm}), lossless or with $R = \SI{5}{\ohm/m}$, $G = \SI{2}{mS/m}$,
+and a symmetric coupled pair with realistic mutual terms, \SI{10}{cm} long, over \SIrange{0.1}{20}{GHz}.
+\Cref{tab:tl-check14} lists the sub-checks and the observed errors (\code{RESULTS.md}).
+
+\begin{table}[t]
+  \centering\small
+  \caption{Check 14: the transmission-line model. Errors are maxima over the frequency sweep; all 21 lines pass.}
+  \label{tab:tl-check14}
+  \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}Xll@{}}
+    \toprule
+    & Test (reference) & Target & Observed\\
+    \midrule
+    14.1 & matched lossless line: $S_{21} = \ee^{-\jj\beta\ell}$, $S_{11} = 0$ & $10^{-12}$ & $1.4\times10^{-14}$\\
+    14.2 & quarter-wave transformer against \cref{eq:tl-Zin}; $S_{11} = 0$ at $f_0$ & $10^{-12}$ & $2.6\times10^{-15}$\\
+    14.3 & three routes to S: \code{line\_s}, \code{abcd\_to\_s}, scikit-rf (lossy line, coupled pair) & $10^{-12}$ & $7.0\times10^{-16}$\\
+    14.4 & lossless mismatched: unitarity and reciprocity (two- and four-port) & $10^{-12}$ & $8.2\times10^{-15}$\\
+    14.5 & star product of $\ell_1$ and $\ell_2$ against one line of $\ell_1 + \ell_2$ & $10^{-12}$ & $1.4\times10^{-14}$\\
+    14.6 & coupled pair: mixed-mode S equals the even/odd scalar lines; no mode conversion & $10^{-12}$ & $3.5\times10^{-14}$\\
+    14.7 & reference planes moved by $\ell/2$ at each end: $S_{21} = 1$, $S_{11} = 0$ & $10^{-12}$ & $4.8\times10^{-16}$\\
+    14.8 & low-loss $\alpha$: relative error against $(a - b)^2/8$ & $1\%$ & $4.5\times10^{-5}$\\
+         & low-loss $\alpha$: observed order when $R$, $G$ are scaled by $0.1$ & $2\pm0.02$ & $2.000$\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Not all of these tests are equally strong, and it is worth saying which ones could have failed for a physical reason.
+Sub-checks 14.1, 14.4 and 14.5 are identities that any correct implementation satisfies; they catch programming
+errors (a wrong index, a transposed block, a wrong branch of the square root) but not a wrong physical model. The
+independent tests are 14.2, against the input-impedance formula derived in \cref{sec:tl-lossless}; 14.3, where
+scikit-rf, an independent library, converts the chain matrix to S; 14.6, where the general modal code for a coupled
+pair must reproduce two scalar lines built by hand; and 14.8, which tests a formula derived in this chapter. The
+non-trivial reflections of the mismatched cases (up to $\abs{S_{11}} = 0.2$) make sure that the identities are not
+satisfied by trivially small matrices.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[sifem, width=0.66\linewidth, height=0.46\linewidth, xlabel={loss scale $s$ ($R$, $G$ multiplied by $s$)},
+        ylabel={relative error of $\alpha_{\text{low-loss}}$}, xmin=0.01, xmax=30, ymin=1e-10, ymax=1e-2,
+        legend pos=north west, legend cell align=left, xtick={0.01,0.1,1,10}, xticklabels={$0.01$,$0.1$,$1$,$10$}]
+      \addplot[sblue, only marks, mark=*, mark size=1.4pt] table[x=s, y=rel] {../figures/data/ch02_lowloss.dat};
+      \addlegendentry{exact $\gamma$ from \code{tline.gamma\_zc}}
+      \addplot[sred, thick] table[x=s, y=pred] {../figures/data/ch02_lowloss.dat};
+      \addlegendentry{$(a - b)^2/8$}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Relative error of the low-loss attenuation $R/(2Z_0) + GZ_0/2$ against the exact $\Real\gamma$, for the line of
+    check 14 at \SI{1}{GHz} with loss ratios $a = 0.01s$, $b = 0.003s$. The derived error $(a - b)^2/8$ (line) matches to
+    $4\times10^{-5}$ at $s = 1$ (check 14.8) and to five digits below; the slope is exactly $2$. At $s = 30$ ($a = 0.3$) the
+    neglected fourth-order term shows, with a $4\%$ difference. Data: \code{book/scripts/ch02\_lossy.py}.}
+  \label{fig:tl-lowloss}
+\end{figure}
+
+Check 14.8 deserves a word, because it tests a derivation rather than a code identity. With $a = 0.01$ and $b = 0.003$,
+the predicted relative error is $(0.007)^2/8 = 6.125\times10^{-6}$; the code's exact $\gamma$ gives $6.125\times10^{-6}$, the
+two agreeing to $4.5\times10^{-5}$ relative. Scaling $R$ and $G$ by $0.1$ and $0.01$ gives observed orders $2.000$ (to
+$2\times10^{-5}$ and $2\times10^{-7}$). \Cref{fig:tl-lowloss} extends this over three decades of loss.
+
+\begin{insummary}
+Check 14 passes all 21 lines: identities and closed forms within $3.5\times10^{-14}$, against a target of $10^{-12}$; the
+low-loss error matches $(a - b)^2/8$ with order $2.000$. The independent tests are the input-impedance formula,
+scikit-rf, the hand-built even/odd lines and the derived low-loss error.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item A line slice much shorter than the wavelength is a lumped cell; Kirchhoff's laws give $\dd V/\dd z = -ZI$,
+    $\dd I/\dd z = -YV$, with $Z = R + \jj\omega L$, $Y = G + \jj\omega C$.
+  \item Lossless: waves $\ee^{\mp\jj\beta z}$, $\beta = \omega\sqrt{LC}$, $Z_0 = \sqrt{L/C}$; a load reflects
+    $\Gamma_L = (Z_L - Z_0)/(Z_L + Z_0)$; a quarter-wave section inverts impedances, $Z_{\mathrm{in}} = Z_0^2/Z_L$.
+  \item Lossy: $\gamma = \sqrt{ZY}$ with $\Real\gamma\ge0$ (then $\Imag\gamma\ge0$), $Z_c = \sqrt{Z/Y}$; the code takes
+    $\gamma = \jj\sqrt{-ZY}$ to avoid a sign trap.
+  \item Exactly $\alpha_{\text{low-loss}}/\alpha = \beta/(\omega\sqrt{LC})$; $\alpha\approx R/(2Z_0) + GZ_0/2$ with relative error
+    $(a - b)^2/8$; $R/L = G/C$ (Heaviside) makes the line distortionless.
+  \item A constant $\tand$ is not causal (Lorentzian impulse response); the Djordjevic--Sarkar model is causal, keeps
+    $\tand$ nearly flat and lowers $\varepsilon'$ by $k$ per decade.
+  \item Chain matrix of a section: $\cosh\gamma\ell$, $Z_c\sinh\gamma\ell$, $\sinh(\gamma\ell)/Z_c$, $\cosh\gamma\ell$;
+    $S_{21} = 2/(A + B/R_0 + CR_0 + D)$; the code uses decaying exponentials only.
+  \item Coupled pairs split into even and odd modes; near-end crosstalk $(k_L + k_C)/4$ for $2T_d$, far-end
+    $-\tfrac12(k_L - k_C)T_d\,\dd u/\dd t$, zero in a homogeneous dielectric.
+  \item Check 14: all identities at $\le3.5\times10^{-14}$, the low-loss error law confirmed with order $2.000$.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+\textcite[ch.~2]{Pozar2012} derives the telegrapher equations, the input impedance, the quarter-wave transformer and
+the low-loss attenuation at the level of this chapter, and \textcite[ch.~3]{Collin2001} treats the same material
+with more attention to the field theory behind it. For coupled and multiconductor lines, modal decomposition and
+crosstalk, the reference is \textcite{Paul2008}, written with signal integrity in mind. \textcite{HallHeck2009} discuss
+conductor and dielectric losses, causal material models and their effect on channels. The causal wideband model of
+FR-4 is due to \textcite{Djordjevic2001}; \textcite{SvenssonDermer2001} proposed an equivalent model for time-domain
+simulation of boards at about the same time.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[Telegrapher equations from a symmetric cell]
+  Repeat the derivation of \cref{sec:tl-ladder} with a T-shaped cell (series $L\Delta z/2$, shunt $C\Delta z$, series
+  $L\Delta z/2$) and show that the same equations result. Why does the choice of cell not matter in the limit?
+  \hint{The two cells differ by terms of order $\Delta z^2$, which vanish after division by $\Delta z$.}
+\end{exercise}
+
+\begin{exercise}[Stubs as lumped elements]
+  A \SI{2}{mm} shorted stub of the FR-4 microstrip ($Z_0 = \SI{50.0}{\ohm}$, $\epseff = 3.26$) is seen at \SI{5}{GHz}. Compute
+  its exact input reactance and the lumped estimate $\omega L\ell$. At which frequency does the stub become a quarter
+  wavelength, and what happens there?
+  \answer{$\beta\ell = 0.378$, $X = 50.0\tan0.378 = \SI{19.9}{\ohm}$; $\omega L\ell = \SI{18.9}{\ohm}$. Quarter wave at
+    \SI{20.8}{GHz}, where the shorted stub becomes an open circuit.}
+\end{exercise}
+
+\begin{exercise}[The exact error of the low-loss formula]
+  Solve \cref{eq:tl-xy} exactly for $x$ and $y$, and show that $x = 1$ if and only if $a = b$. Expand $x$ to fourth
+  order in $a$ and $b$ for $b = 0$.
+  \hint{Eliminate $y$: $4x^4 - 4(1 - ab)x^2 - (a + b)^2 = 0$, a quadratic in $x^2$.}
+  \answer{For $b = 0$: $x^2 = \tfrac12(1 + \sqrt{1 + a^2})$, $x = 1 + a^2/8 - 5a^4/128 + \dots$}
+\end{exercise}
+
+\begin{exercise}[A Lorentzian foot]
+  For a matched line with constant $\tand$ only, $\alpha_d\ell = \kappa\abs\omega$ with $\kappa = \tfrac12\tau\tand$, where $\tau$
+  is the delay. For the \SI{10}{cm} FR-4 line ($\tau = \SI{602}{ps}$, $\tand = 0.02$), compute $\kappa$, the fraction of the
+  Lorentzian response that arrives before $\tau$, and its value at $t = 0$ relative to its peak.
+  \answer{$\kappa = \SI{6.0}{ps}$; half of it; $\kappa^2/(\kappa^2 + \tau^2) = 1.0\times10^{-4}$. (The computed
+    \cref{fig:tl-causal} gives $8.5\times10^{-5}$, the conductor loss and the band limit adding their own effects.)}
+\end{exercise}
+
+\begin{exercise}[Even and odd modes of a general pair]
+  Show that for symmetric $2\times2$ matrices with equal diagonals, $\Mat Z\Mat Y$ has eigenvectors $(1, 1)$ and
+  $(1, -1)$ whatever the values of the entries, with eigenvalues $(Z_{11}\pm Z_{12})(Y_{11}\pm Y_{12})$. What changes if
+  the two lines have different widths?
+  \answer{The eigenvectors then depend on the entries and on frequency; the modes are no longer pure even and
+    odd, and a differential signal partly converts to common mode.}
+\end{exercise}
+
+\begin{exercise}[Far-end crosstalk budget]
+  For the pair of \cref{ex:tl-xtalk}, how long may the lines be if the far-end crosstalk of a \SI{30}{ps} edge (10--90\%)
+  must stay below $5\%$ of the step? Compare with the near-end crosstalk.
+  \hint{The steepest slope of a Gaussian edge of 10--90\% rise time $t_r$ is $2.563/(\sqrt{2\pi}\,t_r)$.}
+  \answer{Slope \SI{34.1}{V/ns}; $T_d < 0.05/(0.040\times34.1)\,\si{ns} = \SI{37}{ps}$, about \SI{6}{mm}. The near-end
+    crosstalk is $7.1\%$ at any length.}
+\end{exercise}

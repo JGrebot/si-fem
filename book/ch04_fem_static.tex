@@ -1,0 +1,1455 @@
+% Chapter 4: computing C, G and L with finite elements, and how accurate it is (modules mesh2d, fem2d, rlgc_static;
+% checks 1 and 2). Numbers: RESULTS.md, checks/check_01_coax.py, checks/check_02_microstrip.py, book/scripts/ch0[34]_*.py.
+% Forward references to unwritten chapters are hard-coded ("Chapter 5" skin effect).
+\chapter{Computing \texorpdfstring{$C$}{C}, \texorpdfstring{$G$}{G} and \texorpdfstring{$L$}{L} with finite elements, and how accurate it is}
+\label{ch:fem-static}
+
+\Cref{ch:static} reduced the line parameters to electrostatics. For a single signal conductor we need two
+capacitances per unit length: $C$, with the real dielectrics (complex if they are lossy), and $C_0$, with every
+dielectric replaced by vacuum. Then
+\[
+  C = \Real C_c,\qquad G = -\omega\Imag C_c,\qquad L = \frac{1}{c_0^2C_0},\qquad Z_0 = \frac{1}{c_0\sqrt{CC_0}},
+  \qquad \epseff = \frac{C}{C_0} ,
+\]
+and the same with matrices for several conductors. For parallel plates and the coax we computed these capacitances
+by hand. For a microstrip, a coupled pair, or any realistic cross-section, we cannot. This chapter computes them with
+the finite element method, and, just as importantly, measures how accurate the result is.
+
+The engineering question is therefore twofold: \emph{how do we compute the capacitance of an arbitrary cross-section,
+and how do we know the answer is right?} \Cref{fig:fs-overview} shows what the computer actually sees: the
+cross-section cut into triangles, much smaller near the edges of the strip, where the field changes fastest.
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.31\linewidth}\centering
+    \includegraphics[width=\linewidth]{../figures/data/ch03_mesh_far.pdf}
+    \caption{Window $2.2h\times2.2h$.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.31\linewidth}\centering
+    \includegraphics[width=\linewidth]{../figures/data/ch03_mesh_edge.pdf}
+    \caption{Window $0.16h\times0.16h$.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.31\linewidth}\centering
+    \includegraphics[width=\linewidth]{../figures/data/ch03_mesh_tip.pdf}
+    \caption{Window $0.003h\times0.003h$.}
+  \end{subfigure}
+  \caption{A finite element mesh of a microstrip with $w = h$ (the default mesh of the code: 2697 nodes in a box
+    $640h$ wide), around the right edge of the strip (orange) at three magnifications; each red square is the window
+    of the next panel. The triangles shrink in proportion to the distance from the edge, so the picture looks alike at
+    every scale, down to triangles of size $10^{-4}w$. Why this is needed is explained in \cref{sec:fs-mesh}.
+    Pictures: \code{book/scripts/ch03\_fields.py}.}
+  \label{fig:fs-overview}
+\end{figure}
+
+The chapter follows the path of every finite element computation. We state the boundary-value problem precisely
+(\cref{sec:fs-bvp}), turn it into a \emph{weak form} by one integration by parts (\cref{sec:fs-weak}), approximate
+the potential by piecewise linear functions and assemble a linear system (\cref{sec:fs-p1}), and compute the charge
+from the solution (\cref{sec:fs-charge}). The last step hides the most important lesson of the chapter: of three
+natural ways to compute the charge, one converges twice as fast as the others. We then deal with the practical
+difficulties, curved boundaries (\cref{sec:fs-curved}), unbounded domains (\cref{sec:fs-open}) and the sharp edges
+of strips (\cref{sec:fs-mesh}), and finish with the verification of the code against exact and closed-form references
+(\cref{sec:fs-verification}) and a map of the code (\cref{sec:fs-code}). The same machinery, with a different
+equation, computes the resistance and internal inductance in Chapter~5.
+
+\subsection*{Notation of this chapter}
+\begin{notation}
+  \Omega & the dielectric part of the cross-section (conductors are holes in it), area element $\dd A$\\
+  \Gamma_i,\ \Gamma_0,\ \Gamma_W & surface of conductor $i$, grounded boundary, artificial zero-flux walls\\
+  \Gamma_D & Dirichlet boundary, $\Gamma_0\cup\Gamma_1\cup\dots\cup\Gamma_N$ (where $\phi$ is prescribed)\\
+  \nv,\ \vec\nu & unit normal pointing out of a conductor; unit normal pointing out of $\Omega$\\
+  \phi_j & unit potential: \SI{1}{V} on conductor $j$, \SI{0}{V} on all other conductors and ground\\
+  v,\ V_0 & test function, and the space of test functions (zero on $\Gamma_D$)\\
+  a(u,v) & energy bilinear form $\int_\Omega\varepsilon\grad u\cdot\grad v\,\dd A$\\
+  T,\ \abs{T},\ h & a triangle, its area, and the typical size of the triangles\\
+  \lambda_k & piecewise linear \enquote{hat} basis function of node $k$\\
+  \Mat K,\ \vec\Phi & stiffness matrix, and vector of nodal values of the potential\\
+  F,\ D & free nodes and fixed (Dirichlet) nodes\\
+  e & error of the discrete potential, $e = \phi_h - \phi$\\
+  C^E,\ C^Q,\ C^F & capacitance from the energy, from the reaction charges, from the surface flux\\
+  C_D,\ C_N,\ C_\infty & capacitance with grounded box, with zero-flux box, of the unbounded problem\\
+\end{notation}
+
+%======================================================================================================================
+\section{The boundary-value problem}
+\label{sec:fs-bvp}
+
+\subsection{Domain and boundaries}
+
+We describe the cross-section by its dielectric part $\Omega$. The conductors are holes in $\Omega$: inside a perfect
+conductor the potential is a known constant and there is nothing to compute. The boundary of $\Omega$ consists of
+three kinds of curves (\cref{fig:fs-domain}):
+\begin{itemize}
+  \item the surfaces $\Gamma_1,\dots,\Gamma_N$ of the signal conductors, where the potential equals the conductor
+    voltage;
+  \item the grounded surfaces $\Gamma_0$, at \SI{0}{V}: the coax shield, the ground plane, and possibly the walls of a
+    box that closes an open line;
+  \item possibly some artificial walls $\Gamma_W$ on which we impose that no field line crosses them (zero normal
+    flux); we will see in \cref{sec:fs-open} why such walls are useful.
+\end{itemize}
+Inside $\Omega$ the permittivity $\varepsilon$ is constant in each material (air, substrate) and jumps across the
+interfaces between materials.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.15]
+    \fill[substrate] (-3.6,0) rectangle (3.6,1);
+    \draw[line width=1.6pt, conductor] (-3.6,0) -- (3.6,0);
+    \draw[sred, line width=1pt, densely dashed] (-3.6,0) -- (-3.6,3.0) -- (3.6,3.0) -- (3.6,0);
+    \draw[sgray] (-3.6,1) -- (3.6,1);
+    \fill[conductor] (-0.6,1) rectangle (0.6,1.1);
+    \node[font=\scriptsize] at (2.3,0.5) {substrate, $\varepsilon_s = \varepsilon_0\epsr$};
+    \node[font=\scriptsize] at (-2.2,2.0) {air, $\varepsilon_0$};
+    \node[font=\scriptsize] at (0,-0.3) {ground plane: part of $\Gamma_0$, $\phi = 0$};
+    \node[font=\scriptsize] at (0,1.65) {strip $\Gamma_1$: $\phi = V_1$};
+    \draw[very thin] (0,1.53) -- (0,1.14);
+    \node[font=\scriptsize, sred, anchor=south] at (0,3.02) {box walls: grounded (part of $\Gamma_0$) or zero flux ($\Gamma_W$)};
+    \node[font=\scriptsize, sgray, anchor=west] at (2.1,1.18) {interface};
+    \node[font=\large] at (-2.9,2.6) {$\Omega$};
+  \end{tikzpicture}
+  \caption{The domain $\Omega$ of a microstrip computation: air and substrate, closed by an artificial box (not to
+    scale: the box used in the computations is $640h$ wide). The strip and the ground plane are Dirichlet boundaries;
+    the box walls are either grounded or zero-flux (\cref{sec:fs-open}); the substrate surface is an interface where
+    $\varepsilon$ jumps. The checks use a strip of zero thickness, a curve with air above and substrate below.}
+  \label{fig:fs-domain}
+\end{figure}
+
+\subsection{The equations}
+
+Given the conductor voltages $V_1,\dots,V_N$, we look for the potential $\phi$ such that
+\begin{equation}
+  \left\{
+  \begin{aligned}
+    -\divg(\varepsilon\grad\phi) &= 0 && \text{in each material of } \Omega,\\
+    \phi &= V_i && \text{on } \Gamma_i,\ i = 1,\dots,N,\\
+    \phi &= 0 && \text{on } \Gamma_0,\\
+    \varepsilon\,\partial\phi/\partial\nu &= 0 && \text{on } \Gamma_W,
+  \end{aligned}
+  \right.
+  \label{eq:fs-strong}
+\end{equation}
+where $\vec\nu$ is the unit normal pointing out of $\Omega$ and $\partial\phi/\partial\nu = \grad\phi\cdot\vec\nu$.
+This is the \emph{strong form}: it asks for a twice-differentiable $\phi$ that satisfies the equation pointwise. The
+first line is Gauss's law $\divg\Dv = 0$ with $\Dv = -\varepsilon\grad\phi$. The last line says that the normal
+component of $\Dv$ vanishes on $\Gamma_W$: no field line crosses it.
+
+At an interface between two materials, \cref{eq:fs-strong} must be completed by two \emph{interface conditions}.
+The potential is continuous, which is the continuity of the tangential electric field. And the normal component of
+$\Dv$ is continuous, because there is no free charge on the interface:
+\begin{equation}
+  \phi_1 = \phi_2, \qquad \varepsilon_1\frac{\partial\phi_1}{\partial n} = \varepsilon_2\frac{\partial\phi_2}{\partial n}
+  \qquad\text{on an interface},
+  \label{eq:fs-interface}
+\end{equation}
+with $n$ a normal to the interface (the same on both sides). The second condition is why the equipotentials of the
+microstrip bend at the substrate surface (\cref{fig:qs-potential}). With a lossy dielectric everything stays the same
+with $\varepsilon$ replaced by the complex permittivity $\varepsilon_c$, and the second condition becomes the
+continuity of the total current.
+
+\subsection{From the potential to the capacitance matrix}
+
+The charge per unit length on conductor $i$ is the flux of $\Dv$ out of it, by Gauss's law:
+\begin{equation}
+  Q_i = \oint_{\Gamma_i}\Dv\cdot\nv\,\dd s = -\oint_{\Gamma_i}\varepsilon\,\frac{\partial\phi}{\partial n}\,\dd s ,
+  \label{eq:fs-charge}
+\end{equation}
+where $\nv$ points out of the conductor into the dielectric (so $\nv = -\vec\nu$ on $\Gamma_i$). Recall the
+definition of the Maxwell capacitance matrix from \cref{ch:static}: $C_{ij}$ is the charge on conductor $i$ when
+conductor $j$ is at \SI{1}{V} and all other conductors and the ground are at \SI{0}{V}. If we call $\phi_j$ the
+solution of \cref{eq:fs-strong} with this excitation, the \emph{unit potential} of conductor $j$, then
+\begin{equation}
+  C_{ij} = Q_i(\phi_j) .
+  \label{eq:fs-Cij}
+\end{equation}
+So the computation consists of $N$ boundary-value problems, one per signal conductor, which differ only in their
+Dirichlet data, followed by $N^2$ charge evaluations. For a single microstrip, $N = 1$; for a coupled pair, $N = 2$.
+To get $C_0$ and hence $L$, we repeat the computation with $\varepsilon = \varepsilon_0$ everywhere.
+
+\begin{insummary}
+The potential solves $\divg(\varepsilon\grad\phi) = 0$ in the dielectric, equals the conductor voltage on each
+conductor and $0$ on ground, has zero normal flux on artificial walls, and has continuous $\phi$ and
+$\varepsilon\,\partial\phi/\partial n$ across interfaces. $C_{ij}$ is the charge on conductor $i$ for the unit potential
+$\phi_j$ of conductor $j$.
+\end{insummary}
+
+%======================================================================================================================
+\section{From the strong form to the weak form}
+\label{sec:fs-weak}
+
+\subsection{Why a weak form}
+
+The strong form asks too much of an approximate solution. A piecewise linear function, the simplest thing a computer
+can represent on triangles, has no second derivatives: its gradient jumps from one triangle to the next. And the
+interface conditions \eqref{eq:fs-interface} are awkward to impose directly. The weak form solves both problems at
+once. It is obtained by a single operation: multiply the equation by a \emph{test function} $v$, integrate over the
+domain, and move one derivative from $\phi$ onto $v$ by integration by parts. Afterwards only first derivatives
+appear, and the interface conditions are built in.
+
+\subsection{Green's formula, written out}
+
+Integration by parts in several dimensions is Green's first formula. We derive it in two lines. Take one material
+region $\Omega_k$, where $\varepsilon$ has the constant value $\varepsilon_k$, and two functions $u$ and $v$. The
+product rule for the divergence of a scalar times a vector gives
+\[
+  \divg(v\,\varepsilon_k\grad u) = \grad v\cdot\varepsilon_k\grad u + v\,\divg(\varepsilon_k\grad u) .
+\]
+Integrate over $\Omega_k$ and apply the divergence theorem to the left-hand side, which turns the integral of a
+divergence into the flux through the boundary $\partial\Omega_k$, with $\vec\nu_k$ the outward normal of $\Omega_k$:
+\begin{equation}
+  \int_{\Omega_k}\varepsilon_k\grad u\cdot\grad v\,\dd A
+  = \oint_{\partial\Omega_k} v\,\varepsilon_k\frac{\partial u}{\partial\nu_k}\,\dd s
+  - \int_{\Omega_k} v\,\divg(\varepsilon_k\grad u)\,\dd A .
+  \label{eq:fs-green}
+\end{equation}
+This is Green's formula. In words: the energy-like integral of $\grad u\cdot\grad v$ equals a boundary flux minus
+the integral of $v$ times the differential operator applied to $u$.
+
+\subsection{Deriving the weak form}
+
+Now let $u = \phi$, the solution, and let $v$ be any function that vanishes on the Dirichlet boundary $\Gamma_D =
+\Gamma_0\cup\Gamma_1\cup\dots\cup\Gamma_N$; we call such functions \emph{test functions} and their space $V_0$. Apply
+\cref{eq:fs-green} in each region and add the results. Three things happen.
+
+\emph{The volume terms vanish}, because $\divg(\varepsilon_k\grad\phi) = 0$ in each region.
+
+\emph{The interface terms cancel.} An interface between regions 1 and 2 belongs to both boundaries, with opposite
+outward normals, $\vec\nu_2 = -\vec\nu_1$ (\cref{fig:fs-green}). Its two contributions add up to
+\[
+  \int_{\text{interface}} v\left(\varepsilon_1\frac{\partial\phi_1}{\partial\nu_1}
+  + \varepsilon_2\frac{\partial\phi_2}{\partial\nu_2}\right)\dd s
+  = \int_{\text{interface}} v\left(\varepsilon_1\frac{\partial\phi_1}{\partial\nu_1}
+  - \varepsilon_2\frac{\partial\phi_2}{\partial\nu_1}\right)\dd s = 0 ,
+\]
+which is zero by the flux condition of \cref{eq:fs-interface}. (We also need $v$ to be continuous across the
+interface, so that the same $v$ appears in both terms.)
+
+\emph{The outer boundary terms vanish.} On $\Gamma_D$ the test function is zero. On $\Gamma_W$ the flux
+$\varepsilon\,\partial\phi/\partial\nu$ is zero.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.25]
+    \fill[dielectric] (0,0) rectangle (4.4,1.4);
+    \fill[substrate] (0,-1.4) rectangle (4.4,0);
+    \draw[line width=1.6pt, conductor] (0,1.4) -- (4.4,1.4);
+    \draw[sred, densely dashed, line width=0.9pt] (0,-1.4) -- (4.4,-1.4);
+    \draw (0,-1.4) -- (0,1.4) (4.4,-1.4) -- (4.4,1.4);
+    \draw[thick, sgray] (0,0) -- (4.4,0);
+    \draw[sblue, thick, -{Stealth[length=1.6mm]}] (2.2,0) -- (2.2,-0.75);
+    \node[font=\scriptsize, sblue, anchor=west] at (2.25,-0.5) {$\vec\nu_1$ (out of $\Omega_1$)};
+    \draw[sred, thick, -{Stealth[length=1.6mm]}] (2.2,0) -- (2.2,0.75);
+    \node[font=\scriptsize, sred, anchor=west] at (2.25,0.5) {$\vec\nu_2 = -\vec\nu_1$};
+    \node[font=\scriptsize] at (0.9,0.95) {$\Omega_1$: air, $\varepsilon_1$};
+    \node[font=\scriptsize] at (1.0,-0.95) {$\Omega_2$: substrate, $\varepsilon_2$};
+    \node[font=\scriptsize, anchor=west] at (4.5,1.4) {$\Gamma_D$ (conductor): $v = 0$};
+    \node[font=\scriptsize, anchor=west] at (4.5,0) {interface: flux terms cancel};
+    \node[font=\scriptsize, anchor=west] at (4.5,-1.4) {$\Gamma_W$: zero flux};
+  \end{tikzpicture}
+  \caption{Applying Green's formula region by region. On an interface the two regions have opposite outward normals,
+    and their flux terms cancel because $\varepsilon\,\partial\phi/\partial n$ is continuous. On the Dirichlet
+    boundary the test function vanishes; on a zero-flux wall the flux vanishes. Only the volume integral
+    $a(\phi, v)$ remains.}
+  \label{fig:fs-green}
+\end{figure}
+
+Only the left-hand sides remain, and they add up to an integral over the whole of $\Omega$. Define the \emph{energy
+bilinear form}
+\begin{equation}
+  a(u, v) = \int_\Omega\varepsilon\,\grad u\cdot\grad v\,\dd A .
+  \label{eq:fs-a}
+\end{equation}
+We have shown that the solution satisfies $a(\phi, v) = 0$ for every test function. This is the \emph{weak form}:
+\begin{equation}
+  \boxed{\;\text{find } \phi,\ \text{with } \phi = V_i \text{ on } \Gamma_i,\ \phi = 0 \text{ on } \Gamma_0,
+  \ \text{such that}\ a(\phi, v) = 0\ \text{for every } v\in V_0 .\;}
+  \label{eq:fs-weak}
+\end{equation}
+It needs only first derivatives of $\phi$ and $v$, square-integrable (the space $H^1(\Omega)$ of the mathematician);
+a continuous, piecewise linear function qualifies.
+
+\subsection{Essential and natural conditions}
+
+The two kinds of boundary conditions are treated very differently. The Dirichlet conditions $\phi = V_i$ and
+$\phi = 0$ are imposed explicitly on the solution; they are called \emph{essential}. The zero-flux condition on
+$\Gamma_W$ and the interface flux condition appear nowhere in \cref{eq:fs-weak}: they are \emph{natural}. One can
+show the converse of our derivation: a smooth $\phi$ that satisfies \cref{eq:fs-weak} for every test function
+automatically satisfies the zero-flux and interface conditions (choose test functions that are non-zero only near a
+piece of $\Gamma_W$ or of the interface). In practice this means that a zero-flux wall costs no code at all: we
+simply do not constrain the nodes on it. And a mesh whose edges follow the interfaces gets the refraction of the
+field lines right without any special treatment.
+
+The weak form has a unique solution. The bilinear form is coercive on the test functions, because a function that
+vanishes on $\Gamma_D$ and has zero gradient is zero (Poincaré's inequality), and the Lax--Milgram lemma does the
+rest \parencite[ch.~2]{BrennerScott2008}.
+
+\subsection{Capacitance as energy}
+
+The weak form gives a second formula for the capacitance, which turns out to be the better one. Apply Green's
+formula \eqref{eq:fs-green} again, region by region, with $u = \phi_j$ and $v = \phi_i$, two unit potentials. This
+time $v$ is not a test function: it equals $1$ on $\Gamma_i$. The volume terms and the interface terms vanish as
+before, and so does the term on $\Gamma_0$ (where $\phi_i = 0$), on the other conductors (where $\phi_i = 0$ too), and
+on $\Gamma_W$. Only the boundary $\Gamma_i$ remains, where $\phi_i = 1$ and $\vec\nu = -\nv$:
+\begin{equation}
+  \boxed{\;a(\phi_i,\phi_j) = \int_\Omega\varepsilon\,\grad\phi_i\cdot\grad\phi_j\,\dd A
+  = -\oint_{\Gamma_i}\varepsilon\,\frac{\partial\phi_j}{\partial n}\,\dd s = C_{ij} .\;}
+  \label{eq:fs-energyC}
+\end{equation}
+The capacitance is a volume integral of the field, not only a boundary flux. Three properties of $\Mat C$ that
+\cref{ch:static} stated now follow in one line each. The left-hand side is symmetric in $i$ and $j$, so
+$\Mat C = \Mat C^\T$: this is the reciprocity of \cref{ch:static}. For a general excitation $\phi = \sum_jV_j\phi_j$,
+the electric energy per unit length is
+\begin{equation}
+  W_e = \frac12\int_\Omega\varepsilon\abs{\grad\phi}^2\,\dd A = \frac12\sum_{i,j}V_iV_ja(\phi_i,\phi_j)
+  = \frac12\,\vec V^\T\Mat C\,\vec V ,
+  \label{eq:fs-energy}
+\end{equation}
+which is positive for every non-zero $\vec V$: $\Mat C$ is positive definite. (With a complex permittivity
+\cref{eq:fs-energyC} still holds, because $a$ has no complex conjugate, but the energy interpretation and the
+positivity are lost.)
+
+\subsection{The minimum-energy principle}
+
+\Cref{ch:static} used the fact that the potential minimises the stored energy. We can now prove it. Fix the
+conductor voltages, say \SI{1}{V} on conductor $i$ and \SI{0}{V} elsewhere, and consider any \emph{trial function}
+$u$ with these boundary values, not necessarily the solution. Write it as $u = \phi_i + w$: the solution plus a
+deviation $w$ that vanishes on $\Gamma_D$, so that $w$ is a test function. Expanding the energy integral,
+\[
+  a(u,u) = a(\phi_i,\phi_i) + 2\,a(\phi_i, w) + a(w, w) .
+\]
+The first term is $C_{ii}$ by \cref{eq:fs-energyC}. The middle term is zero by the weak form \eqref{eq:fs-weak},
+because $w$ is a test function. The last term is the energy of the deviation, which is positive unless $w = 0$. So
+\begin{equation}
+  a(u,u) = C_{ii} + a(w,w) \;\ge\; C_{ii}, \qquad\text{that is}\qquad C_{ii} = \min_u\int_\Omega\varepsilon\abs{\grad u}^2\,\dd A .
+  \label{eq:fs-dirichlet}
+\end{equation}
+This is Dirichlet's principle. Every trial function \emph{overestimates} the capacitance, and the excess is the energy
+of the deviation, a \emph{quadratic} quantity in the deviation (\cref{fig:fs-parabola}). If the trial function is off
+by $1\%$ in its gradient, the capacitance is off by about $0.01\%$. This single observation explains the accuracy of
+the finite element capacitance (\cref{sec:fs-charge}) and the bracketing of open domains (\cref{sec:fs-open}).
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=0.6\linewidth, height=0.36\linewidth, xlabel={deviation $t$ of the trial function, $u = \phi_i + t\,w$},
+        ylabel={energy $a(u,u)$}, xmin=-1.1, xmax=1.1, ymin=0.7, ymax=1.75, ytick={1}, yticklabels={$C_{ii}$},
+        xtick={0}, axis lines=left, clip=false]
+      \addplot[sblue, thick, domain=-1:1, samples=60] {1 + 0.6*x^2};
+      \addplot[sred, thick, dashed, domain=-0.8:1, samples=2] {1 + 0.35*x};
+      \addplot[sgray, densely dotted] coordinates {(-1.1,1) (1.1,1)};
+      \node[font=\scriptsize, sblue, anchor=west] at (axis cs:-0.62,1.55) {$C_{ii} + t^2a(w,w)$};
+      \node[font=\scriptsize, sred, anchor=north west] at (axis cs:0.5,1.12) {an error linear in $t$};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Dirichlet's principle in one picture (schematic). Along any direction $w$ in the space of trial functions,
+    the energy is a parabola whose minimum is the capacitance $C_{ii}$. Near the minimum it is flat: a deviation of
+    size $t$ changes the energy only by $t^2a(w,w)$. A quantity whose error is linear in the deviation (dashed), such as
+    a pointwise flux, does not enjoy this.}
+  \label{fig:fs-parabola}
+\end{figure}
+
+\begin{insummary}
+Multiplying by a test function and integrating by parts (Green's formula) gives the weak form $a(\phi,v) = 0$ for all
+$v$ vanishing on the conductors and ground. Zero-flux walls and interface conditions are natural: they need no code.
+The capacitance is also the energy $C_{ij} = \int\varepsilon\grad\phi_i\cdot\grad\phi_j$, and any trial potential
+overestimates $C_{ii}$ by the energy of its error, a quadratic quantity.
+\end{insummary}
+
+%======================================================================================================================
+\section{Linear finite elements}
+\label{sec:fs-p1}
+
+\subsection{The idea, in a picture}
+
+The weak form is posed over infinitely many functions. To compute, we restrict it to a finite-dimensional space of
+simple functions. We cut $\Omega$ into triangles, making sure that every interface between materials and every
+boundary is made of triangle edges (the mesh is \emph{conforming}). On this mesh we consider functions that are
+continuous and linear on each triangle. Such a function is fully determined by its values at the nodes (the triangle
+vertices), so the unknowns of the computation are the nodal values $\Phi_k$ of the potential.
+
+A convenient basis is the set of \emph{hat functions} $\lambda_k$, one per node: $\lambda_k$ equals $1$ at node $k$, $0$
+at every other node, and is linear on each triangle (\cref{fig:fs-p1}, left). It is non-zero only on the triangles
+around node $k$, its \emph{patch}. Any continuous piecewise linear function is then
+\begin{equation}
+  \phi_h(\xv) = \sum_k \Phi_k\,\lambda_k(\xv) ,
+  \label{eq:fs-phih}
+\end{equation}
+and on each triangle only the three hat functions of its vertices are non-zero. These elements are called P1
+(polynomials of degree 1) or linear Lagrange elements.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x={(1cm,0cm)}, y={(0.45cm,0.38cm)}, z={(0cm,1cm)}, scale=1.25]
+    \coordinate (K) at (0,0,0);
+    \foreach \a/\b in {0/60, 60/130, 130/200, 200/270, 270/330, 330/360} {
+      \draw[sgray!70] (K) -- ({1.9*cos(\a)},{1.9*sin(\a)},0) -- ({1.9*cos(\b)},{1.9*sin(\b)},0);
+    }
+    \foreach \a/\b in {0/60, 60/130, 130/200, 200/270, 270/330, 330/360} {
+      \fill[sblue, opacity=0.18] (0,0,1.5) -- ({1.9*cos(\a)},{1.9*sin(\a)},0) -- ({1.9*cos(\b)},{1.9*sin(\b)},0) -- cycle;
+      \draw[sblue] (0,0,1.5) -- ({1.9*cos(\a)},{1.9*sin(\a)},0);
+    }
+    \draw[sblue, thick] (0,0,1.5) -- (0,0,0);
+    \fill (K) circle (1.2pt) node[below right, font=\scriptsize] {node $k$};
+    \node[sblue, font=\scriptsize, right] at (0.1,0,1.55) {$\lambda_k = 1$};
+    \begin{scope}[shift={(4.6,-0.4,0)}]
+      \coordinate (P0) at (0,0,0); \coordinate (P1) at (2.2,0.3,0); \coordinate (P2) at (0.7,2.0,0);
+      \fill[substrate] (P0) -- (P1) -- (P2) -- cycle;
+      \draw (P0) -- (P1) -- (P2) -- cycle;
+      \fill[sorange, opacity=0.35] (0,0,1.4) -- (P1) -- (P2) -- cycle;
+      \draw[sorange!80!black] (0,0,1.4) -- (P1) (0,0,1.4) -- (P2) (0,0,1.4) -- (P0);
+      \node[below left, font=\scriptsize] at (P0) {$\vec p_0$};
+      \node[below right, font=\scriptsize] at (P1) {$\vec p_1$};
+      \node[above right, font=\scriptsize] at (P2) {$\vec p_2$};
+      \node[font=\scriptsize, sorange!80!black, left] at (0,0,1.4) {$\lambda_0$};
+      \coordinate (M) at ($(P1)!0.5!(P2)$);
+      \draw[-{Stealth[length=1.6mm]}, sred, thick] (M) -- ($(M)!0.55!(P0)$) node[pos=0.6, below right, font=\scriptsize, inner sep=1pt] {$\grad\lambda_0$};
+      \node[font=\scriptsize, above right] at (M) {$\vec e_0$};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{Linear (P1) finite elements. Left: the hat function $\lambda_k$ is $1$ at node $k$, $0$ at all other
+    nodes and linear on every triangle; it is non-zero only on the patch of triangles around node $k$. Right: on one
+    triangle, $\lambda_0$ is a plane that equals $1$ at $\vec p_0$ and $0$ on the opposite edge $\vec e_0$; its
+    constant gradient is perpendicular to that edge and points towards $\vec p_0$.}
+  \label{fig:fs-p1}
+\end{figure}
+
+\subsection{The discrete problem}
+
+The \emph{Galerkin method} replaces, in the weak form \eqref{eq:fs-weak}, both the unknown and the test functions by
+their finite element versions. The test functions must vanish on $\Gamma_D$: they are the hat functions of the nodes
+that are not on a conductor or ground, which we call the \emph{free} nodes $F$; the others are the \emph{fixed} nodes
+$D$. Inserting \cref{eq:fs-phih} and taking $v = \lambda_k$ for each free node $k$ gives one equation per free node:
+\begin{equation}
+  a(\phi_h,\lambda_k) = \sum_l\Phi_l\,a(\lambda_l,\lambda_k) = 0, \qquad k\in F .
+  \label{eq:fs-galerkin}
+\end{equation}
+The numbers $K_{kl} = a(\lambda_l,\lambda_k) = \int_\Omega\varepsilon\grad\lambda_k\cdot\grad\lambda_l\,\dd A$ form the
+\emph{stiffness matrix} $\Mat K$. The fixed values are known: \SI{1}{V} on the nodes of the excited conductor,
+\SI{0}{V} on all other Dirichlet nodes. Splitting $\vec\Phi = (\vec\Phi_F,\vec\Phi_D)$ and moving the known part to
+the right,
+\begin{equation}
+  \Mat K_{FF}\,\vec\Phi_F = -\Mat K_{FD}\,\vec\Phi_D .
+  \label{eq:fs-discrete}
+\end{equation}
+We compute $\Mat K$ next, one triangle at a time.
+
+\subsection{The gradient of a hat function on one triangle}
+
+Take a triangle $T$ with vertices $\vec p_0,\vec p_1,\vec p_2$, numbered counter-clockwise, and area $\abs{T}$. On
+$T$, the hat function $\lambda_0$ is the linear function equal to $1$ at $\vec p_0$ and $0$ at the other two
+vertices. Its gradient is constant, and we can find it by geometry, without solving any system.
+
+Since $\lambda_0$ vanishes along the opposite edge, from $\vec p_1$ to $\vec p_2$, its gradient is perpendicular to
+that edge, and it points towards $\vec p_0$, where $\lambda_0$ increases. Its magnitude is the increase of $\lambda_0$,
+which is $1$, divided by the distance over which it happens, the height $H_0$ of the triangle above that edge. Since
+the area is half the base times the height, $H_0 = 2\abs{T}/\abs{\vec e_0}$, with $\vec e_0 = \vec p_1 - \vec p_2$
+the opposite edge. Turning the edge vector by $-\ang{90}$ gives a vector of the right direction and length
+$\abs{\vec e_0}$, so
+\begin{equation}
+  \grad\lambda_i = \frac{1}{2\abs{T}}\begin{pmatrix} e_{i,y}\\ -e_{i,x}\end{pmatrix},
+  \qquad \vec e_i = \vec p_{i+1} - \vec p_{i-1}\quad(\text{indices mod } 3).
+  \label{eq:fs-gradlambda}
+\end{equation}
+The function \code{fem2d.gradients} implements exactly this formula, for all triangles at once.
+
+\subsection{The element matrix, by hand}
+
+On the triangle, $\varepsilon$ has a constant value $\varepsilon_T$ (the mesh follows the interfaces) and the
+gradients are constant, so the contribution of $T$ to $K_{ij}$ is an integral of a constant:
+\begin{equation}
+  K^T_{ij} = \varepsilon_T\,\abs{T}\,\grad\lambda_i\cdot\grad\lambda_j, \qquad i,j\in\{0,1,2\}.
+  \label{eq:fs-Kelem}
+\end{equation}
+No numerical quadrature is needed: the element matrix is exact.
+
+Let us compute it for the simplest triangle, the right triangle with vertices $\vec p_0 = (0,0)$, $\vec p_1 = (h,0)$,
+$\vec p_2 = (0,h)$. The hat functions are $\lambda_0 = 1 - x/h - y/h$, $\lambda_1 = x/h$ and $\lambda_2 = y/h$, so
+\[
+  \grad\lambda_0 = \frac1h\begin{pmatrix}-1\\-1\end{pmatrix},\qquad
+  \grad\lambda_1 = \frac1h\begin{pmatrix}1\\0\end{pmatrix},\qquad
+  \grad\lambda_2 = \frac1h\begin{pmatrix}0\\1\end{pmatrix}
+\]
+(\cref{eq:fs-gradlambda} gives the same: for instance $\vec e_1 = \vec p_2 - \vec p_0 = (0,h)$ turned by $-\ang{90}$ is
+$(h,0)$, divided by $2\abs{T} = h^2$). The area is $h^2/2$, and \cref{eq:fs-Kelem} gives
+\begin{equation}
+  \Mat K^T = \frac{\varepsilon_T}{2}\begin{pmatrix} 2 & -1 & -1\\ -1 & 1 & 0\\ -1 & 0 & 1\end{pmatrix} .
+  \label{eq:fs-Kright}
+\end{equation}
+Three features of this little matrix hold for every triangle and are worth remembering. The size $h$ has cancelled:
+in two dimensions the element matrix of the Laplace operator depends on the \emph{shape} of the triangle, not its size.
+Each row sums to zero, because a constant potential ($\Phi_0 = \Phi_1 = \Phi_2$) has no gradient and no energy. And
+the entry coupling the two acute-angle vertices 1 and 2 vanishes. In general $K^T_{ij} = -\tfrac12\varepsilon_T\cot
+\theta_k$ for $i\ne j$, where $\theta_k$ is the angle at the third vertex; here $\theta_0 = \ang{90}$ and $\cot\theta_0 =
+0$, while $\theta_2 = \ang{45}$ gives $K^T_{01} = -\varepsilon_T/2$.
+
+\subsection{Assembly, and a capacitor you can compute by hand}
+
+The global matrix is the sum of the element matrices, each placed at the rows and columns of its triangle's three
+nodes. \Cref{fig:fs-assembly} shows the smallest interesting case: a square of side $h$ cut into two right triangles,
+$T_1$ with nodes $(1,2,4)$ and $T_2$ with nodes $(3,4,2)$, each with its right angle at its first node. Both
+contribute the matrix \eqref{eq:fs-Kright}. Adding them at the right places,
+\begin{equation}
+  \Mat K = \frac{\varepsilon}{2}\begin{pmatrix} 2 & -1 & 0 & -1\\ -1 & 2 & -1 & 0\\ 0 & -1 & 2 & -1\\ -1 & 0 & -1 & 2\end{pmatrix} .
+  \label{eq:fs-Ksquare}
+\end{equation}
+For example, $K_{22} = \varepsilon/2 + \varepsilon/2$ collects the diagonal entry of node 2 from both triangles, and
+$K_{24} = 0 + 0$ because the diagonal edge is opposite the right angle in both. Nodes 1 and 3 share no triangle, so
+$K_{13} = 0$: the matrix is sparse.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=2.1]
+    \fill[dielectric] (0,0) rectangle (1,1);
+    \draw[thick] (0,0) rectangle (1,1);
+    \draw[thick] (1,0) -- (0,1);
+    \draw[line width=2.2pt, conductor] (-0.1,1) -- (1.1,1);
+    \draw[line width=2.2pt, conductor] (-0.1,0) -- (1.1,0);
+    \foreach \p/\n/\pos in {{(0,0)}/1/below left, {(1,0)}/2/below right, {(1,1)}/3/above right, {(0,1)}/4/above left}
+      {\fill \p circle (0.9pt); \node[font=\scriptsize, \pos] at \p {\n};}
+    \node[font=\scriptsize] at (0.3,0.3) {$T_1$};
+    \node[font=\scriptsize] at (0.7,0.7) {$T_2$};
+    \node[font=\scriptsize, anchor=west] at (1.2,1) {top plate, $V = 1$};
+    \node[font=\scriptsize, anchor=west] at (1.2,0) {bottom plate, $V = 0$};
+    \draw[{Stealth[length=1.2mm]}-{Stealth[length=1.2mm]}] (-0.25,0) -- node[left, font=\scriptsize] {$h$} (-0.25,1);
+  \end{tikzpicture}
+  \hspace{6mm}
+  \begin{tikzpicture}[scale=0.62]
+    \foreach \i in {0,...,3} \foreach \j in {0,...,3} \draw[sgray!50] (\j,-\i) rectangle (\j+1,-\i-1);
+    \foreach \i/\j in {0/0,0/1,0/3,1/0,1/1,1/3,3/0,3/1,3/3} \fill[sblue, opacity=0.35] (\j,-\i) rectangle (\j+1,-\i-1);
+    \foreach \i/\j in {2/2,2/3,2/1,3/2,3/3,3/1,1/2,1/3,1/1} \fill[sred, opacity=0.3] (\j,-\i) rectangle (\j+1,-\i-1);
+    \foreach \k in {1,...,4} {\node[font=\scriptsize] at (\k-0.5,0.35) {\k}; \node[font=\scriptsize] at (-0.35,-\k+0.5) {\k};}
+    \node[font=\scriptsize, sblue!80!black, anchor=west] at (4.3,-0.8) {from $T_1$ (nodes 1, 2, 4)};
+    \node[font=\scriptsize, sred!80!black, anchor=west] at (4.3,-1.6) {from $T_2$ (nodes 3, 4, 2)};
+    \node[font=\scriptsize, anchor=west] at (4.3,-2.4) {overlap: summed};
+    \node[font=\scriptsize, anchor=west] at (4.3,-3.2) {white: $K_{13} = K_{31} = 0$};
+  \end{tikzpicture}
+  \caption{Assembly. Left: a square of side $h$ between two plates, cut into two triangles. Right: where the two
+    element matrices land in the global $4\times4$ matrix; entries reached by both triangles (the diagonal of nodes
+    2 and 4, and the entry $K_{24}$) are sums. Nodes 1 and 3 share no triangle, so their entry is zero.}
+  \label{fig:fs-assembly}
+\end{figure}
+
+Now make this square a capacitor: nodes 1 and 2 on a bottom plate at \SI{0}{V}, nodes 3 and 4 on a top plate at
+\SI{1}{V}, so $\vec\Phi = (0, 0, 1, 1)$. All nodes are fixed, and the potential is the linear function $\phi_h = y/h$,
+which is also the exact solution. Multiplying,
+\[
+  \Mat K\vec\Phi = \frac{\varepsilon}{2}\,(-1, -1, 1, 1)^\T, \qquad \vec\Phi^\T\Mat K\vec\Phi = \varepsilon .
+\]
+The energy formula \eqref{eq:fs-energyC} gives $C = \vec\Phi^\T\Mat K\vec\Phi = \varepsilon$, which is exactly the
+parallel-plate value $\varepsilon w/d$ with $w = d = h$. The vector $\Mat K\vec\Phi$ has another meaning, which the
+next section develops: its entries on the top plate, $\varepsilon/2$ each, add up to the charge $\varepsilon$ on that
+plate, and those on the bottom plate to $-\varepsilon$. The matrix knows where the charge sits.
+
+\subsection{The global system and its solution}
+
+For a real cross-section the mesh has tens of thousands of nodes. The assembly is the same, done for all triangles at
+once (the code is vectorised over triangles, with no loop in Python). Each row of $\Mat K$ has about seven non-zero
+entries, one per neighbour of the node plus the diagonal. The reduced matrix $\Mat K_{FF}$ of \cref{eq:fs-discrete}
+is symmetric and positive definite (by the coercivity of $a$). We factorise it once with a sparse LU decomposition
+(SuperLU, through SciPy) and reuse the factors for the $N$ right-hand sides, one per conductor; the columns of the
+result are the discrete unit potentials $\vec\Phi_1,\dots,\vec\Phi_N$. A lossy dielectric makes $\Mat K$ complex
+\emph{symmetric} ($\Mat K = \Mat K^\T$, not Hermitian), because the weak form takes no complex conjugate; the same LU
+factorisation applies.
+
+Two practical points. The mesh must follow every interface, otherwise a triangle would straddle two materials and
+$\varepsilon_T$ would be ambiguous; \cref{sec:fs-mesh} explains how the mesh generator guarantees this. And the
+conductor interiors are not meshed at all: the potential there is a known constant and stores no energy.
+
+\begin{insummary}
+P1 elements represent the potential by its nodal values and the hat functions. On a triangle the hat gradients are
+constant (perpendicular to the opposite edge, of length one over the height), so the element matrix
+$\varepsilon_T\abs{T}\grad\lambda_i\cdot\grad\lambda_j$ is exact. Assembly sums the $3\times3$ blocks into a sparse,
+symmetric matrix; one LU factorisation solves for all conductors.
+\end{insummary}
+
+%======================================================================================================================
+\section{Three ways to compute the charge}
+\label{sec:fs-charge}
+
+\subsection{Three formulas that agree for the exact solution}
+
+Once the discrete potentials $\vec\Phi_1,\dots,\vec\Phi_N$ are known, we need the charges. For the exact solution,
+\cref{sec:fs-weak} gave two equal expressions: the surface flux \eqref{eq:fs-charge} and the energy
+\eqref{eq:fs-energyC}. A third one comes from the matrix itself. For the discrete solution the three give different
+numbers, and the differences are large.
+
+\emph{1. Energy.} The discrete version of $C_{ij} = a(\phi_i,\phi_j)$ is
+\begin{equation}
+  C^E_{ij} = a(\phi_{i,h},\phi_{j,h}) = \vec\Phi_i^\T\Mat K\,\vec\Phi_j .
+  \label{eq:fs-CE}
+\end{equation}
+
+\emph{2. Reaction charge.} Let $\vec\psi_i$ be the vector equal to $1$ at the nodes of conductor $i$ and $0$ at all
+other nodes. Define
+\begin{equation}
+  C^Q_{ij} = \vec\psi_i^\T\Mat K\,\vec\Phi_j ,
+  \label{eq:fs-CQ}
+\end{equation}
+the sum of the entries of $\Mat K\vec\Phi_j$ over the nodes of conductor $i$. This is what we did for the square
+capacitor. The vector $\Mat K\vec\Phi_j$ is zero on the free rows, by \cref{eq:fs-discrete}; on the fixed rows it is
+the \emph{reaction}, the nodal \enquote{force} that holds the potential at its prescribed value. Why is it a charge?
+Because for the exact solution, Green's formula with any function $v$ equal to $1$ on $\Gamma_i$ and $0$ on the rest
+of $\Gamma_D$ gives $a(\phi_j, v) = Q_i(\phi_j)$, exactly as in the derivation of \cref{eq:fs-energyC}. The discrete
+function $\psi_{i,h} = \sum_{k\in\Gamma_i}\lambda_k$ is one such $v$.
+
+\emph{3. Surface flux.} The textbook definition \eqref{eq:fs-charge}, evaluated with the discrete field: on every
+mesh edge of $\Gamma_i$, take the constant gradient of the adjacent triangle and add up
+$-\varepsilon_T\,\grad\phi_{j,h}\cdot\nv\times(\text{edge length})$. We call the result $C^F_{ij}$.
+
+\subsection{Energy and reaction charge are the same number}
+
+The first two agree to round-off, for any mesh. The difference $\vec\Phi_i - \vec\psi_i$ is zero at every fixed node:
+at the nodes of conductor $i$ both vectors are $1$, at the other fixed nodes both are $0$. So $\vec\Phi_i -
+\vec\psi_i$ is a combination of free-node hat functions only, and $(\vec\Phi_i - \vec\psi_i)^\T\Mat K\vec\Phi_j$ is a
+combination of free rows of $\Mat K\vec\Phi_j$, which are zero. Hence $C^E_{ij} = C^Q_{ij}$. Check 1 confirms this to
+$2\times10^{-14}$ (\cref{sec:fs-verification}). The code computes both; the reaction form also gives the charge
+distribution node by node, which we use in \cref{sec:fs-mesh}.
+
+\subsection{Why the energy converges faster: the idea}
+
+Before proving anything, here is the reason in words. The discrete potential is the minimiser of the energy over
+the finite element functions (the Galerkin equations \eqref{eq:fs-galerkin} are exactly the conditions for a minimum
+of $a(u,u)$ over $u = \sum\Phi_k\lambda_k$ with the boundary values fixed). By Dirichlet's principle the energy is flat
+at its minimum (\cref{fig:fs-parabola}). If the discrete potential has an error of size $\delta$ in its gradient,
+the energy, and hence $C^E$, has an error of size $\delta^2$. The surface flux, on the other hand, is the gradient
+itself, evaluated at the boundary: its error is of size $\delta$. For P1 elements $\delta$ is proportional to the
+mesh size $h$, so we expect the energy capacitance to converge as $h^2$ and the flux capacitance only as $h$.
+
+\subsection{The proof}
+
+Let $e = \phi_{i,h} - \phi_i$ be the error of the $i$th discrete unit potential. Assume for the moment that the mesh
+fits the domain exactly (\cref{sec:fs-curved} removes this assumption). Then $\phi_{i,h}$ and $\phi_i$ have the same
+values on $\Gamma_D$, so $e$ vanishes there: it is a test function, and the weak form gives $a(\phi_i, e) = 0$.
+Expand:
+\[
+  C^E_{ii} = a(\phi_i + e,\ \phi_i + e) = a(\phi_i,\phi_i) + 2a(\phi_i, e) + a(e,e) = C_{ii} + 0 + a(e,e) .
+\]
+So
+\begin{equation}
+  \boxed{\;C^E_{ii} = C_{ii} + a(e, e) \;\ge\; C_{ii}.\;}
+  \label{eq:fs-upper}
+\end{equation}
+The discrete diagonal capacitance is an \emph{upper bound}, and its error is the energy of the field error: the
+square of the field error measured in the energy norm $a(e,e)^{1/2}$. For the off-diagonal entries the same
+expansion gives $C^E_{ij} - C_{ij} = a(e_i, e_j)$, still a product of two errors but without a definite sign.
+
+How large is $a(e,e)$? Two classical results answer this. \emph{Céa's lemma} says that the Galerkin solution is the
+best approximation of $\phi_i$ in the energy norm among all finite element functions with the same boundary values;
+this is again Dirichlet's principle. The \emph{interpolation estimate} for P1 elements says that the piecewise
+linear interpolant of a smooth function has a gradient error proportional to $h$ times the second derivatives
+\parencite[ch.~4--5]{BrennerScott2008}. Together, for a solution with square-integrable second derivatives,
+\begin{equation}
+  a(e,e)^{1/2} \le c\,h\,\abs{\phi_i}_{H^2(\Omega)}, \qquad\text{hence}\qquad \abs{C^E_{ij} - C_{ij}} = \Order(h^2) .
+  \label{eq:fs-order2}
+\end{equation}
+
+The surface-flux capacitance does not benefit from this squaring. The P1 gradient is constant on each triangle and
+differs from the exact gradient by $\Order(h)$ at each point. The flux integral averages this error along the
+boundary, but, being an integral over a curve rather than over the domain, it does not inherit the orthogonality
+$a(\phi_i, e) = 0$ that made the first-order term vanish above. It converges at first order.
+
+\Cref{tab:fs-charges} summarises the three choices. The code returns $C^E$ (and $C^Q$ as a cross-check) and computes
+$C^F$ only to show the difference. On the finest coax mesh of check 1, $C^F$ is $1.1\%$ too low while $C^E$ is
+accurate to $2\times10^{-5}$: the choice of formula matters more than the mesh.
+
+\begin{table}[t]
+  \centering
+  \caption{Three discrete capacitances. Order: exponent $p$ in $\abs{C_h - C} = \Order(h^p)$ for a smooth solution,
+    and the value observed on the coax of check 1 (\cref{sec:fs-verification}).}
+  \label{tab:fs-charges}
+  \small
+  \begin{tabular}{@{}lllll@{}}
+    \toprule
+    Name & Formula & Error sign & Order & Observed (coax)\\
+    \midrule
+    energy $C^E$ & $\vec\Phi_i^\T\Mat K\vec\Phi_j$ & $C^E_{ii}\ge C_{ii}$ & 2 & 2.00 (FEM part)\\
+    reaction $C^Q$ & $\vec\psi_i^\T\Mat K\vec\Phi_j$ & as $C^E$ & 2 & $=C^E$ to $2\times10^{-14}$\\
+    surface flux $C^F$ & $-\sum_{\text{edges}}\varepsilon_T\,\partial_n\phi_h\,\abs{\text{edge}}$ & none & 1 & 0.91\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Two remarks complete the picture. First, a lossy dielectric makes $a$ complex: \cref{eq:fs-upper} still holds as an
+identity, so the error of $C_c$ (and hence of $C$ and $G$) is still $\Order(h^2)$, but $a(e,e)$ is now a complex number
+of no definite sign, and the upper bound is lost. Second, the impedance inherits the bound: on a mesh that fits the
+domain, both $C$ and $C_0$ are overestimated, so $Z_0 = 1/(c_0\sqrt{CC_0})$ is \emph{under}estimated, by
+$\Order(h^2)$ (\cref{ex:fs-lowerZ}).
+
+\begin{insummary}
+Energy and reaction charge give the same discrete capacitance, an upper bound whose error is the energy of the field
+error, $\Order(h^2)$. The surface flux of the P1 field converges only as $h$. Always compute the charge from the
+energy (or the reaction), never from the boundary gradient.
+\end{insummary}
+
+%======================================================================================================================
+\section{Curved boundaries: the polygon error}
+\label{sec:fs-curved}
+
+\subsection{What a straight-edged mesh sees}
+
+The coax has circular boundaries. The mesh generator places the boundary nodes \emph{on} the circles, but a linear
+triangle only knows the straight chord between two nodes. The finite element solution is therefore the exact
+solution of a slightly different problem: the coax with both circles replaced by inscribed polygons
+(\cref{fig:fs-polygon}). Its capacitance error has two parts,
+\begin{equation}
+  \frac{C_h}{C} - 1 \approx \underbrace{\left(\frac{C_h}{C_{\mathrm{poly}}} - 1\right)}_{\text{FEM part, }\ge 0}
+  + \underbrace{\left(\frac{C_{\mathrm{poly}}}{C} - 1\right)}_{\text{polygon part}},
+  \label{eq:fs-split}
+\end{equation}
+where $C_{\mathrm{poly}}$ is the exact capacitance of the polygonal domain. The FEM part is the error of the previous
+section, on a domain that the mesh now fits exactly: positive, and $\Order(h^2)$. The polygon part is a geometric
+error that has nothing to do with the finite element method.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=1.5]
+    \draw[sgray, thick] (60:2.4) arc (60:120:2.4);
+    \fill[dielectric] (0,0) -- (70:2.4) arc (70:110:2.4) -- cycle;
+    \draw[thick, sblue] (70:2.4) -- (110:2.4);
+    \fill (70:2.4) circle (1pt) (110:2.4) circle (1pt);
+    \draw[sgray] (0,0) -- (70:2.4) (0,0) -- (110:2.4);
+    \draw[{Stealth[length=1.3mm]}-{Stealth[length=1.3mm]}] (90:2.255) -- (90:2.4);
+    \node[font=\scriptsize, anchor=west] (sag) at (1.0,2.75) {sagitta $\approx h^2/(8r)$};
+    \draw[very thin] (sag.west) -- (0.04,2.34);
+    \node[font=\scriptsize, sblue, below] at (90:2.2) {chord $h$};
+    \node[font=\scriptsize, right] at (55:1.2) {$r$};
+    \node[font=\scriptsize, anchor=east] at (122:2.45) {exact circle};
+    \draw (0,0) ++(70:0.45) arc (70:110:0.45);
+    \node[font=\scriptsize] at (90:0.62) {$2\pi/n$};
+  \end{tikzpicture}
+  \caption{A P1 mesh sees a circle of radius $r$ as an inscribed polygon with $n$ chords of length
+    $h\approx2\pi r/n$; each chord lies inside the circle by at most the sagitta $h^2/(8r)$. On average the
+    polygon behaves like a circle of radius $r(1 - h^2/(12r^2))$.}
+  \label{fig:fs-polygon}
+\end{figure}
+
+\subsection{How large is the polygon part?}
+
+A chord of length $h$ on a circle of radius $r$ lies inside the circle by at most the sagitta, $h^2/(8r)$, so the
+polygon differs from the disk by a distance of order $h^2$, the same order as the FEM part. For the coax we can be
+precise, in three steps.
+
+\emph{Step 1: the polygon in polar coordinates.} A regular $n$-gon inscribed in a circle of radius $r$ has, over one
+chord centred on the angle $\theta = 0$, the boundary $r(\theta) = r\cos(\pi/n)/\cos\theta$ for
+$\abs{\theta}\le\pi/n$: at the chord's centre the distance is $r\cos(\pi/n)$, and it grows to $r$ at the two nodes.
+
+\emph{Step 2: only the mean radius matters.} If a circular conductor of radius $r$ is deformed slightly to
+$r(1 + \delta(\theta))$, the capacitance of the coax changes, to first order, only through the \emph{mean} of
+$\delta$ over the angle. The reason is that the unperturbed field is radial and the same at every angle: the change of
+energy is an average of $\delta$ weighted by a constant. The polygon therefore behaves like a circle of radius
+$r\,m(n)$, where $m(n)$ is the mean of $r(\theta)/r$:
+\begin{equation}
+  m(n) = \frac{n}{\pi}\int_0^{\pi/n}\frac{\cos(\pi/n)}{\cos\theta}\,\dd\theta
+  = \frac{n}{\pi}\cos\frac{\pi}{n}\,\ln\!\left(\sec\frac{\pi}{n} + \tan\frac{\pi}{n}\right)
+  = 1 - \frac{\pi^2}{3n^2} + \Order(n^{-4})
+  \approx 1 - \frac{h^2}{12 r^2},
+  \label{eq:fs-mean}
+\end{equation}
+using $\int\sec\theta\,\dd\theta = \ln(\sec\theta+\tan\theta)$, the Taylor expansion of both factors, and
+$h\approx 2\pi r/n$.
+
+\emph{Step 3: the effect on $C$.} The polygonal coax behaves like a coax of radii $a\,m(n_a)$ and $b\,m(n_b)$, so
+$C_{\mathrm{poly}} = 2\pi\varepsilon/\ln(b\,m(n_b)/(a\,m(n_a)))$. Expanding the logarithm to first order,
+\begin{equation}
+  \frac{C_{\mathrm{poly}}}{C} - 1 \approx
+  -\frac{1}{\ln(b/a)}\left(\frac{h^2}{12a^2} - \frac{h^2}{12b^2}\right) .
+  \label{eq:fs-polyerror}
+\end{equation}
+The inscribed inner polygon is a smaller conductor and \emph{lowers} $C$; the inscribed shield polygon moves the
+outer conductor inwards and \emph{raises} $C$. With the same $h$ on both circles, the inner one has the larger
+relative deviation, $h^2/(12a^2)$, and wins: the polygon part is negative.
+
+\subsection{A cancellation, and what it does not mean}
+
+Both parts of \cref{eq:fs-split} are $\Order(h^2)$, and for the coax they have opposite signs. On the finest mesh of
+check 1 the FEM part is $+2.329\times10^{-5}$ and the polygon part $-2.326\times10^{-5}$; their sum, the net error, is
+only $3.0\times10^{-8}$. Under refinement the net error falls as $h^{3.5}$, much faster than the method can justify
+(\cref{fig:fs-coax-conv}). This is a coincidence of the geometry, not a property of the method. For a microstrip,
+whose boundaries are straight, the polygon part is zero; for another curved geometry the two parts could add. The
+honest statement, and the one that check 1 tests, is that each part is second order, and the representative accuracy
+of $C$ on that mesh is the FEM part, $2\times10^{-5}$, not the $3\times10^{-8}$ net error.
+
+Two consequences for practice. Moving the boundary nodes onto the circle (\enquote{snapping}) buys nothing, since they
+are already there; to beat $\Order(h^2)$ one needs both curved (isoparametric) elements and higher-order shape
+functions \parencite{StrangFix1973}. And the upper bound \eqref{eq:fs-upper} holds for the polygonal domain, not the
+true one: on a curved geometry $C^E$ is not guaranteed to exceed the exact $C$.
+
+\begin{insummary}
+Straight-edged triangles replace circles by inscribed polygons, which adds a second $\Order(h^2)$ error, of the same
+order as the FEM error. For the coax the polygon behaves like a circle of radius $r(1 - h^2/12r^2)$, the two errors
+have opposite signs and nearly cancel; check 1 measures each part separately.
+\end{insummary}
+
+%======================================================================================================================
+\section{Open domains: bracketing the answer}
+\label{sec:fs-open}
+
+\subsection{The problem}
+
+A microstrip is open: the air above it, and the substrate and ground plane on each side, extend to infinity. The
+finite element method needs a bounded domain, so we enclose the line in a box of width and height $R$ and must decide
+what to impose on the artificial walls. Neither choice is exact. But Dirichlet's principle shows that the two
+simplest choices err in opposite directions, so that together they bracket the answer (\cref{fig:fs-bracket}).
+
+\subsection{Grounded walls overestimate, zero-flux walls underestimate}
+
+Write $C_\infty$ for the capacitance of the true, unbounded line, $C_D$ for the box with grounded walls ($\phi = 0$)
+and $C_N$ for the box with zero-flux walls.
+
+\emph{Grounded walls.} Take the solution in the grounded box and extend it by zero outside the box. The result is
+continuous (it is zero on the walls), equals \SI{1}{V} on the strip and \SI{0}{V} on the ground: a valid trial function
+for the unbounded problem, with the same energy $C_D$. By Dirichlet's principle, the true minimum $C_\infty$ is
+smaller: $C_\infty\le C_D$. Physically, the grounded walls attract field lines that would otherwise have spread
+out further, and the field stores more energy.
+
+\emph{Zero-flux walls.} Take the unbounded solution and restrict it to the box. It is a valid trial function for the
+zero-flux box, because that problem imposes nothing on the walls (the condition is natural). Its energy in the box is
+smaller than its total energy $C_\infty$, since the part outside is dropped. By Dirichlet's principle in the box,
+$C_N$ is smaller still: $C_N\le C_\infty$. Physically, the field lines are forced to turn back inside the box, and the
+energy the open field stores outside is missing.
+
+Together:
+\begin{equation}
+  \boxed{\;C_N \le C_\infty \le C_D.\;}
+  \label{eq:fs-bracket}
+\end{equation}
+The mean $(C_N + C_D)/2$ estimates $C_\infty$ with an error of at most $(C_D - C_N)/2$, a bound that we compute rather
+than guess. The argument applies to the diagonal entries, and through $L = 1/(c_0^2C_0)$ and $Z_{01} = 1/(c_0C_0)$
+also to the air-filled impedance.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[scale=0.7]
+    \tikzset{fl/.style={sblue, thin, -{Stealth[length=1.1mm]}}}
+    \foreach \sx/\lab/\wall/\cap/\grounded in {0/{grounded walls, $\phi=0$}/solid/{$C_D \ge C_\infty$}/1,
+        7.6/{zero-flux walls, $\partial_\nu\phi=0$}/dashed/{$C_N \le C_\infty$}/0} {
+      \begin{scope}[shift={(\sx,0)}]
+        \fill[substrate] (-3,0) rectangle (3,1);
+        \draw[line width=1.4pt, conductor] (-3,0) -- (3,0);
+        \foreach \x in {-0.35,0,0.35} \draw[fl] (\x,1) -- (\x,0.05);
+        \foreach \s in {-1,1} {
+          \draw[fl] (\s*0.5,1.1) .. controls (\s*0.9,1.6) and (\s*1.3,1.2) .. (\s*1.4,0.05);
+          \draw[fl] (\s*0.4,1.12) .. controls (\s*0.9,2.2) and (\s*2.0,1.6) .. (\s*2.2,0.05);
+        }
+        \ifnum\grounded=1
+          \draw[fl] (0,1.12) -- (0,3.33);
+          \foreach \s in {-1,1} {
+            \draw[fl] (\s*0.25,1.12) .. controls (\s*0.6,2.4) and (\s*1.6,3.0) .. (\s*1.8,3.33);
+            \draw[fl] (\s*0.45,1.12) .. controls (\s*1.2,2.4) and (\s*2.4,2.4) .. (\s*2.93,2.2);
+          }
+        \else
+          \foreach \s in {-1,1} {
+            \draw[fl] (\s*0.25,1.12) .. controls (\s*0.6,3.2) and (\s*2.85,3.3) .. (\s*2.85,1.5) -- (\s*2.85,0.05);
+            \draw[fl] (\s*0.45,1.12) .. controls (\s*1.0,2.6) and (\s*2.55,2.6) .. (\s*2.55,1.2) -- (\s*2.55,0.05);
+          }
+        \fi
+        \fill[conductor] (-0.5,1) rectangle (0.5,1.1);
+        \draw[sred, line width=1pt, \wall] (-3,0) -- (-3,3.4) -- (3,3.4) -- (3,0);
+        \node[font=\scriptsize] at (0,3.75) {\lab};
+        \node[font=\small] at (0,-0.5) {\cap};
+      \end{scope}
+    }
+  \end{tikzpicture}
+  \caption{Bracketing the open-domain capacitance. Left: grounded box walls attract field lines and add energy, so
+    the capacitance is too large. Right: zero-flux walls turn the field lines back into the box, and the energy that
+    the open field stores outside the box is missing, so the capacitance is too small. Field lines are sketched, not
+    computed.}
+  \label{fig:fs-bracket}
+\end{figure}
+
+\subsection{How fast the bracket closes}
+
+The gap $C_D - C_N$ is of the order of the energy stored outside the box. With a ground plane, the far field of a
+strip is that of a line dipole (the strip and its image in the ground plane), whose potential decays as $1/r$; the
+field decays as $1/r^2$, the energy density as $1/r^4$, and the energy outside radius $R$ as $1/R^2$. So the bracket
+closes as $(h/R)^2$. For check 2 the box is $R = 640h$, and $(h/R)^2 = 2.4\times10^{-6}$. The observed half-gap on the
+air-filled impedance is $4\times10^{-6}$ to $8\times10^{-6}$ of its value (for example \SI{7.3e-4}{\ohm} on
+\SI{166.70}{\ohm} at $w/h = 0.5$), consistent with this estimate. Without a ground plane (two isolated wires) the far
+field of a net charge is logarithmic, the energy diverges, and only differential quantities converge.
+
+A box $640h$ wide sounds expensive, but it is not, because the mesh is graded: the triangle size grows in proportion
+to the distance from the strip (\cref{sec:fs-mesh}), so the number of triangles grows only logarithmically with $R$.
+For $w = h$ the meshes of check 2 have about $4\times10^4$ nodes at \code{refine}${}=\tfrac14$ and $1.6\times10^5$
+at the finest level, $\tfrac18$, with this box.
+
+\begin{insummary}
+Grounded box walls overestimate the capacitance, zero-flux walls underestimate it, both by Dirichlet's principle.
+Their mean estimates the open-domain value and their half-difference bounds its error; with a ground plane the gap
+closes as $(h/R)^2$, below $10^{-5}$ for the box of $640h$ used in the checks.
+\end{insummary}
+
+%======================================================================================================================
+\section{Meshing: interfaces and the edges of strips}
+\label{sec:fs-mesh}
+
+\subsection{Building a conforming mesh}
+
+The module \code{mesh2d} describes a cross-section as a list of named pieces: dielectrics (\code{air},
+\code{substrate}) and conductors (\code{inner}, \code{strip1}, \dots), created with the OpenCASCADE geometry kernel of
+the Gmsh mesh generator \parencite{GeuzaineRemacle2009}. A Boolean \emph{fragment} operation glues the pieces so that
+every interface becomes a single curve shared by the two sides; the triangles on both sides then have their edges on
+it, and the mesh is conforming, as \cref{sec:fs-p1} requires. Overlaps are resolved by priority (the box first, the
+substrate next, the strips last). A strip of zero thickness is a curve embedded in the mesh: its nodes are shared by
+the air triangles above and the substrate triangles below, and they are all held at the strip potential. The coax
+uses a uniform target size $h$; strips use a graded size, for the reason explained next.
+
+\subsection{The edge singularity, in words}
+
+Look again at the potential of the microstrip (\cref{fig:qs-potential}): the equipotentials wrap tightly around the
+two edges of the strip. Field lines from the top and the bottom of the strip, and from the air around, all converge
+on the edge. The charge density, which equals the normal field, becomes infinite there, although the total charge
+stays finite. Such a point is called a \emph{singularity}, and it is bad news for piecewise linear functions, which
+are good at approximating smooth fields and poor at approximating a field that blows up.
+
+\subsection{The edge singularity, in formulas}
+
+Put polar coordinates $(r,\theta)$ at the edge of a zero-thickness strip, with the strip along $\theta = 0$ (its top
+face) and $\theta = 2\pi$ (its bottom face), air for $0<\theta<\pi$ and substrate for $\pi<\theta<2\pi$
+(\cref{fig:fs-edge}a). Near the edge the potential behaves as
+\begin{equation}
+  \phi \approx V - c\,r^{1/2}\sin(\theta/2),
+  \label{eq:fs-edge}
+\end{equation}
+with $c$ a constant that depends on the whole geometry. Let us check that this is a valid local solution.
+\begin{itemize}
+  \item \emph{It is harmonic.} In polar coordinates $r^s\sin(s\theta)$ is harmonic for every $s$: it is the imaginary
+    part of the analytic function $z^s$.
+  \item \emph{It equals $V$ on both faces of the strip}, because $\sin 0 = \sin\pi = 0$.
+  \item \emph{It satisfies the interface conditions at $\theta = \pi$ for any two permittivities.} It is continuous,
+    and its normal derivative there, $r^{-1}\partial\phi/\partial\theta = -\tfrac12c\,r^{-1/2}\cos(\theta/2)$, vanishes
+    at $\theta = \pi$ on both sides; so $\varepsilon_1\partial_n\phi = \varepsilon_2\partial_n\phi = 0$ whatever
+    $\varepsilon_1$ and $\varepsilon_2$.
+\end{itemize}
+The field is the gradient, of size $r^{-1/2}$: infinite at the edge but integrable, so the charge is finite. The
+exponent $\tfrac12$ is the same for every substrate. For a strip of finite thickness the right-angled corners give
+$r^{2/3}$ instead (\cref{ex:fs-wedge}). These exponents follow from the edge condition of \textcite{Meixner1972}.
+
+\Cref{fig:fs-edge}b shows the computed charge density along the strip. It is the reaction charge of
+\cref{sec:fs-charge}, node by node, divided by the length of strip each node represents. Plotted against the distance
+from the edge on logarithmic axes, it follows a straight line of slope $-0.493$ between $10^{-4}h$ and $10^{-2}h$, the
+predicted $-\tfrac12$ to within $1.5\%$. (At the centre of the strip the density, both faces together, is
+\SI{111}{nC/m^2} at \SI{1}{V}, compared with \SI{78}{nC/m^2} for parallel plates of the same spacing: the field
+spreads beyond the strip and the top face carries charge too.)
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.36\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=1.25]
+      \fill[dielectric] (-1.6,0) rectangle (1.2,1.4);
+      \fill[substrate] (-1.6,-1.2) rectangle (1.2,0);
+      \draw[sgray] (-1.6,0) -- (1.2,0);
+      \draw[line width=2.2pt, conductor] (-1.6,0) -- (0,0);
+      \fill (0,0) circle (1pt);
+      \draw[-{Stealth[length=1.3mm]}] (0,0) -- (35:1.0) node[pos=0.55, above left, font=\scriptsize, inner sep=1pt] {$r$};
+      \draw (0.35,0) arc (0:35:0.35) node[pos=0.5, right, font=\scriptsize] {$\theta$};
+      \node[font=\scriptsize] at (-0.8,0.85) {air};
+      \node[font=\scriptsize] at (-0.8,-0.75) {substrate};
+      \node[font=\scriptsize] at (-0.8,0.18) {strip};
+      \node[font=\scriptsize, anchor=west] at (0.05,-0.18) {$\theta = \pi$};
+      \node[font=\scriptsize, anchor=west] at (0.55,0.12) {};
+    \end{tikzpicture}
+    \caption{Polar coordinates at the edge; the strip occupies $\theta = 0$ and $2\pi$.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.6\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{loglogaxis}[width=\linewidth, height=0.62\linewidth, grid=major, xlabel={distance from the edge $r/h$},
+          ylabel={charge density [\si{nC/m^2}]}, xmin=1e-5, xmax=0.6, legend pos=north east,
+          legend cell align=left, legend style={font=\scriptsize}]
+        \addplot[only marks, mark=*, mark size=0.9pt, sblue] table[x=dist, y=sigma] {../figures/data/ch04_edge_charge.dat};
+        \addlegendentry{P1 nodal density (both edges)}
+        \addplot[black, thin, domain=1e-5:0.5] {48*x^(-0.5)};
+        \addlegendentry{slope $-\tfrac12$}
+      \end{loglogaxis}
+    \end{tikzpicture}
+    \caption{Computed surface charge density on the strip at \SI{1}{V}.}
+  \end{subfigure}
+  \caption{The edge singularity of a microstrip ($w = h$, $\epsr = 4.4$, zero thickness). (a) Local coordinates.
+    (b) Charge density on the strip (top and bottom faces together) against the distance from the nearer edge, from
+    the reaction charges of a graded mesh (\code{refine}${}=\tfrac14$, \num{39678} nodes). It grows as $r^{-1/2}$ over
+    four decades. Data: \code{book/scripts/ch04\_edge\_charge.py}.}
+  \label{fig:fs-edge}
+\end{figure}
+
+\subsection{What the singularity does to the convergence}
+
+A potential like \cref{eq:fs-edge} does not have square-integrable second derivatives, so the estimate
+\eqref{eq:fs-order2} does not apply. On a mesh of uniform size $h$, the energy error of a singularity $r^s$ behaves
+as $h^{2s}$, which for $s = \tfrac12$ is $\Order(h)$: the capacitance converges at first order in $h$. In two
+dimensions the number of nodes grows as $N\sim h^{-2}$, so this is $\Order(N^{-1/2})$, whereas a smooth problem gives
+$\Order(h^2) = \Order(N^{-1})$. The cure is to make the triangles smaller near the edge. Meshes whose element size
+shrinks fast enough towards the singularity recover the $\Order(N^{-1})$ convergence of a smooth problem
+\parencite{BabuskaKelloggPitkaranta1979}.
+
+\subsection{The size field of the code}
+
+\code{mesh2d} prescribes the target triangle size at a point at distance $d_e$ from the nearest strip edge and
+distance $d_s$ from the strip surface as
+\begin{equation}
+  h(\xv) = \min\bigl(h_{\max},\ h_{\mathrm{edge}} + g\,d_e,\ h_{\mathrm{strip}} + g\,d_s\bigr),
+  \label{eq:fs-sizefield}
+\end{equation}
+with defaults $h_{\mathrm{edge}} = 10^{-4}w$, $h_{\mathrm{strip}} = w/20$, growth rate $g = 0.25$ and
+$h_{\max} = R/20$. Near an edge the size is proportional to the distance, $h\approx g\,r$: the triangles form
+geometric layers, each about $1/g$ times larger than the previous, which is why \cref{fig:fs-overview} looks alike at
+every magnification. This is more refinement than the $r^{1/2}$ singularity strictly needs, but it costs only a
+logarithmic number of extra layers, so $h_{\mathrm{edge}}$ can be tiny. A single factor \code{refine} multiplies all
+sizes and the growth rate, so that \code{refine}${}=\tfrac12$ halves every triangle; this is the refinement parameter
+of the convergence studies.
+
+\Cref{fig:fs-grading} shows what the grading buys. With the default grading, the error of $C_0$ decreases as $N^{-1}$
+(local slopes $-1.03$, $-1.01$). Without the edge refinement ($h_{\mathrm{edge}} = h_{\mathrm{strip}}$, everything
+else unchanged) the local slopes are $-0.72$, $-0.62$, $-0.59$, approaching the predicted $-\tfrac12$. At equal number
+of nodes the graded mesh is five to ten times more accurate, and the gap widens with every refinement.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[sifem, width=0.62\linewidth, height=0.44\linewidth, xlabel={number of nodes $N$},
+        ylabel={relative error of $C_0$}, legend pos=outer north east, legend cell align=left, ymin=1e-4, ymax=5e-2]
+      \addplot[sblue, thick, mark=*] table[x=Ng, y=errg, skip coords between index={3}{4}] {../figures/data/ch03_grading.dat};
+      \addlegendentry{graded towards the edges}
+      \addplot[sred, thick, mark=square*] table[x=Nu, y=erru] {../figures/data/ch03_grading.dat};
+      \addlegendentry{no edge refinement}
+      \addplot[black, thin, domain=2000:60000] {6e-3*(x/2697)^(-1)};
+      \addlegendentry{slope $-1$}
+      \addplot[black, thin, dashed, domain=1200:70000] {4.5e-2*(x/1215)^(-0.5)};
+      \addlegendentry{slope $-\tfrac12$}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Effect of the edge singularity on the air-filled capacitance $C_0$ of a microstrip ($w = h$, zero
+    thickness, grounded box $640h$), under uniform refinement \code{refine}${}=1,\tfrac12,\tfrac14,\tfrac18$. The
+    reference is the Richardson extrapolation of the two finest graded meshes, so the finest graded point is not
+    shown (its error would be the extrapolation step itself). Graded meshes reach the rate $N^{-1}$ of a smooth
+    problem; without edge refinement the rate tends to $N^{-1/2}$. Data: \code{book/scripts/ch03\_grading.py}.}
+  \label{fig:fs-grading}
+\end{figure}
+
+\begin{insummary}
+Gmsh's fragment operation makes the mesh follow every interface. At the edge of a thin strip the potential behaves as
+$r^{1/2}$ (charge density $r^{-1/2}$, confirmed by the computed density), which reduces uniform-mesh convergence to
+$N^{-1/2}$. Triangles shrinking in proportion to the distance from the edge restore the $N^{-1}$ rate of a smooth
+problem at little cost.
+\end{insummary}
+
+%======================================================================================================================
+\section{Verification}
+\label{sec:fs-verification}
+
+Every result of the code is checked by a script against a reference that does not depend on the code. Two scripted
+checks cover this chapter; the numbers below are those printed by the scripts and recorded in \code{RESULTS.md}. The
+targets were fixed before the first run.
+
+\subsection{Check 1, part 1: the homogeneous coax}
+
+\code{checks/check\_01\_coax.py} solves the PTFE coax of \cref{ex:qs-coax} ($b/a = 3.5$, $\epsr = 2.1$, $\tand =
+2\times10^{-4}$, \SI{1}{GHz}) on six uniform meshes, $h = (b-a)/n$ with $n = 4, 8, \dots, 128$ (144 to \num{108006}
+nodes), and compares $C$, $L$, $G$ and $Z_0$ with the exact formulas of \cref{ch:static}. Following
+\cref{sec:fs-curved}, it separates the two parts of the error: the polygon part uses the exact capacitance
+$C_{\mathrm{poly}}$ of the meshed polygonal domain, computed from the mean radius $m(n)$ with the actual numbers of
+boundary edges, and the FEM part is $C_h/C_{\mathrm{poly}} - 1$. \Cref{tab:fs-check1} lists the results and
+\cref{fig:fs-coax-conv} shows the convergence.
+
+\begin{table}[t]
+  \centering
+  \caption{Check 1, homogeneous coax ($b/a = 3.5$, $\epsr = 2.1$, $\tand = 2\times10^{-4}$, \SI{1}{GHz}); finest mesh
+    \num{108006} nodes. Orders are least-squares slopes of $\log\abs{\text{error}}$ against $\log h$ over six
+    meshes. All sub-checks pass.}
+  \label{tab:fs-check1}
+  \small
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    Sub-check & Quantity & Observed & Target\\
+    \midrule
+    01.1 & relative error of $C$ (net) & $3.0\times10^{-8}$ & $<10^{-3}$\\
+    01.2--01.4 & $L$, $G$, $Z_0$ (consistency: same solve as $C$) & $3.0\times10^{-8}$ & $<10^{-3}$\\
+    01.5 & order of the net error of $C$ & 3.53 & $\ge1.8$\\
+    01.6 & order of the FEM part ($C_h/C_{\mathrm{poly}}-1>0$) & 2.00 & $2\pm0.2$\\
+    01.7 & order of the polygon part ($C_{\mathrm{poly}}/C-1<0$) & 1.95 & $2\pm0.2$\\
+    01.8 & $\abs{C^Q/C^E - 1}$, all meshes & $2\times10^{-14}$ & $<10^{-10}$\\
+    info & FEM part at the finest mesh (representative accuracy) & $2.3\times10^{-5}$ & \\
+    info & order of the surface-flux capacitance $C^F$ & 0.91 & (expected 1)\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[sifem, width=0.7\linewidth, height=0.52\linewidth, xlabel={mesh size $h$ [mm]},
+        ylabel={relative error of $C$}, ymin=1e-8, ymax=1, legend pos=outer north east,
+        legend style={font=\scriptsize}, legend cell align=left, x dir=reverse]
+      \addplot[sgreen, thick, mark=diamond*, mark size=2pt] table[x=h, y expr=abs(\thisrow{flux})] {../figures/data/ch03_coax_convergence.dat};
+      \addlegendentry{surface flux $C^F$ ($<0$)}
+      \addplot[sred, thick, mark=square*] table[x=h, y=fem] {../figures/data/ch03_coax_convergence.dat};
+      \addlegendentry{FEM part ($>0$)}
+      \addplot[sorange, thick, mark=triangle*, mark size=2.2pt] table[x=h, y expr=abs(\thisrow{poly})] {../figures/data/ch03_coax_convergence.dat};
+      \addlegendentry{polygon part ($<0$)}
+      \addplot[black, densely dotted, thick] table[x=h, y expr=abs(\thisrow{polyasym})] {../figures/data/ch03_coax_convergence.dat};
+      \addlegendentry{polygon, asymptotic}
+      \addplot[sblue, very thick, mark=*] table[x=h, y=total] {../figures/data/ch03_coax_convergence.dat};
+      \addlegendentry{net $C^E/C-1$ ($>0$)}
+      \addplot[black, thin, domain=0.0098:0.3125] {0.012*(x/0.3125)^2};
+      \addlegendentry{slope 2}
+      \addplot[black, thin, dashed, domain=0.0098:0.3125] {0.13*(x/0.3125)};
+      \addlegendentry{slope 1}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Check 1: convergence of the coax capacitance under uniform refinement ($h$ decreases to the right). The
+    FEM part (positive, an upper bound on the polygonal domain) and the polygon part (negative) are both second
+    order, and the asymptotic formula \eqref{eq:fs-polyerror} reproduces the polygon part; their near-cancellation
+    makes the net error converge faster than $h^2$. The capacitance from the surface flux of the P1 field converges at
+    first order only. Data: \code{book/scripts/ch03\_coax.py}, the same computation as \code{check\_01\_coax.py}.}
+  \label{fig:fs-coax-conv}
+\end{figure}
+
+Three observations. First, the FEM part converges at exactly the predicted order (2.00) with the predicted sign.
+Second, the polygon part follows the asymptotic formula \eqref{eq:fs-polyerror} to three digits
+($-2.326\times10^{-5}$ predicted and measured at $n = 128$), which confirms the error splitting. Third, the
+surface-flux capacitance is $1.1\%$ too small on the finest mesh, where the energy capacitance has a FEM error of
+$2\times10^{-5}$: computing the charge from the energy is not a detail. Because the net error is a cancellation, the
+check asks only for order ${}\ge1.8$ on it and tests each part separately, so that it would fail if either part lost
+its order. An independent review also pointed out that sub-checks 01.2--01.4 are not independent: with one dielectric,
+$L = \mu_0\varepsilon_0/C_0$ and $G = \omega C\tand$ come from the same solve as $C$ and repeat its error exactly. They
+are kept, labelled as consistency checks, as a guard against a broken post-processing formula; the next test is the
+real test of $G$ and $L$.
+
+\subsection{Check 1, part 2: the layered lossy coax}
+
+The homogeneous coax cannot test $G$ with several loss tangents, nor that $L$ is independent of the dielectrics.
+The second part of check 1 does, with two exact references. Both use the same coax ($a = \SI{0.5}{mm}$, $b =
+\SI{1.75}{mm}$, \SI{1}{GHz}) filled with two lossy dielectrics, $\epsr = 4$ with $\tand = 0.02$ and $\epsr = 2.1$ with
+$\tand = 10^{-3}$, arranged in two ways (\cref{fig:fs-layered}a).
+
+\emph{Concentric layers (series).} The first material fills $a < r < r_m = \SI{1}{mm}$, the second $r_m < r < b$. The
+field is radial, normal to the interface, and the two layers act as capacitors in series, each with its complex
+permittivity, exactly like the layered plates of \cref{ch:static}:
+\[
+  \frac{1}{C_c} = \frac{\ln(r_m/a)}{2\pi\varepsilon_{1c}} + \frac{\ln(b/r_m)}{2\pi\varepsilon_{2c}} .
+\]
+
+\emph{Half-and-half (parallel).} The first material fills the upper half of the annulus, the second the lower half.
+The field of the homogeneous coax, radial and logarithmic, is tangential to the interface $y = 0$, so it satisfies
+both interface conditions and solves the problem; the two half-annuli act as capacitors in parallel:
+\[
+  C_c = \frac{\pi(\varepsilon_{1c} + \varepsilon_{2c})}{\ln(b/a)} .
+\]
+In both cases $C = \Real C_c$, $G = -\omega\Imag C_c$, and $L$ must be the homogeneous value
+$(\mu_0/2\pi)\ln(b/a)$. The meshes are uniform, $n = 8$ to $128$, and follow the interfaces. As before, the order is
+measured on the FEM part, with the interface circle of the series case also treated as an inscribed polygon. This is
+necessary here: the net error of $G$ in the series case changes sign under refinement ($+2.0\times10^{-6}$,
+$-7.1\times10^{-7}$, $+7.4\times10^{-8}$), and the slope of a quantity that crosses zero says nothing about the
+method. \Cref{tab:fs-layered} and \cref{fig:fs-layered}b show the results.
+
+\begin{table}[t]
+  \centering
+  \caption{Check 1, layered lossy coax (sub-checks 01.9--01.18): relative errors at the finest mesh (about
+    \num{108000} nodes) and observed orders of the FEM parts over $n = 8,\dots,128$. Targets: errors below $10^{-3}$,
+    orders at least $1.8$. All pass.}
+  \label{tab:fs-layered}
+  \small\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    & \multicolumn{3}{c}{net error, finest mesh} & \multicolumn{2}{c}{order, FEM part} & FEM part of $G$,\\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-6}
+    Case & $C$ & $G$ & $L$ & $C$ & $G$ & finest mesh\\
+    \midrule
+    series & $3.3\times10^{-8}$ & $4.7\times10^{-9}$ & $4.1\times10^{-8}$ & 2.00 & 2.02 & $6.1\times10^{-6}$\\
+    parallel & $2.2\times10^{-8}$ & $1.4\times10^{-8}$ & $2.6\times10^{-8}$ & 1.99 & 1.99 & $2.3\times10^{-5}$\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \begin{subfigure}[b]{0.3\linewidth}
+    \centering
+    \begin{tikzpicture}[scale=0.5]
+      \fill[conductor] (0,0) circle (1.82);
+      \fill[sgreen!45] (0,0) circle (1.75);
+      \fill[sblue!40] (0,0) circle (1.0);
+      \fill[conductor] (0,0) circle (0.5);
+      \node[font=\scriptsize] at (0,-2.25) {series};
+      \begin{scope}[shift={(4.0,0)}]
+        \fill[conductor] (0,0) circle (1.82);
+        \fill[sgreen!45] (0,0) circle (1.75);
+        \fill[sblue!40] (1.75,0) arc (0:180:1.75) -- cycle;
+        \fill[conductor] (0,0) circle (0.5);
+        \node[font=\scriptsize] at (0,-2.25) {parallel};
+      \end{scope}
+      \fill[sblue!40] (-1.8,-3.25) rectangle (-1.4,-2.95);
+      \node[font=\scriptsize, anchor=west] at (-1.3,-3.1) {$\epsr=4$, $\tand=0.02$};
+      \fill[sgreen!45] (-1.8,-4.05) rectangle (-1.4,-3.75);
+      \node[font=\scriptsize, anchor=west] at (-1.3,-3.9) {$\epsr=2.1$, $\tand=10^{-3}$};
+    \end{tikzpicture}
+    \caption{The two layouts.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[b]{0.66\linewidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{loglogaxis}[width=\linewidth, height=0.64\linewidth, grid=major, xlabel={mesh size $h$ [mm]},
+          ylabel={relative error (FEM part)}, x dir=reverse, ymin=1e-6, ymax=2e-2, legend pos=north east,
+          legend style={font=\scriptsize}, legend cell align=left]
+        \addplot[sblue, thick, mark=*] table[x=h, y=sfC] {../figures/data/ch04_layered_coax.dat};
+        \addlegendentry{series, $C$}
+        \addplot[sblue, thick, dashed, mark=o, mark options={solid}] table[x=h, y=sfG] {../figures/data/ch04_layered_coax.dat};
+        \addlegendentry{series, $G$}
+        \addplot[sred, thick, mark=square*] table[x=h, y=pfC] {../figures/data/ch04_layered_coax.dat};
+        \addlegendentry{parallel, $C$}
+        \addplot[sred, thick, dashed, mark=square, mark options={solid}] table[x=h, y=pfG] {../figures/data/ch04_layered_coax.dat};
+        \addlegendentry{parallel, $G$}
+        \addplot[black, thin, domain=0.0098:0.156] {0.007*(x/0.156)^2};
+        \addlegendentry{slope 2}
+      \end{loglogaxis}
+    \end{tikzpicture}
+    \caption{FEM part of the errors of $C$ and $G$.}
+  \end{subfigure}
+  \caption{Check 1, layered lossy coax. (a) Concentric layers (series) and half-and-half (parallel); blue: $\epsr = 4$,
+    $\tand = 0.02$; green: $\epsr = 2.1$, $\tand = 10^{-3}$. (b) FEM part of the error of $C$ and $G$ against mesh size:
+    all four are second order. In the parallel case the curves for $C$ and $G$ nearly coincide, because the exact
+    field does not depend on the materials. Data: \code{book/scripts/ch04\_layered\_coax.py} (the same computation as the check).}
+  \label{fig:fs-layered}
+\end{figure}
+
+This test closes three gaps at once. $G$ is now computed with two different loss tangents, so the complex
+interface condition (continuity of the total current) is exercised; the series case, where the field crosses the
+interface, is the demanding one. $L$ is computed from a multi-region mesh, which checks that the air-filled solve
+really sets $\epsr = 1$ in every region. And the FEM parts are second order for $G$ as well as for $C$, as the
+complex version of \cref{eq:fs-upper} predicts. Of the 18 sub-checks of check 1, 15 are independent verifications
+and 3 are consistency checks.
+
+\subsection{Check 2: the microstrip against Hammerstad--Jensen}
+
+The microstrip has no exact solution. The reference is the closed form of \textcite{HammerstadJensen1980} for a strip
+of zero thickness (\cref{ch:static}), a fit to accurate numerical results with a stated accuracy: better than
+$0.01\%$ for $Z_{01}$ when $w/h\le1$ and $0.03\%$ above, and better than $0.2\%$ for $\epseff$. We use these accuracies
+as the targets, and for $Z_0 = Z_{01}/\sqrt{\epseff}$ their combination ($10^{-4} + 10^{-3}$, or $3\times10^{-4} +
+10^{-3}$). The finite element values must therefore be \emph{more} accurate than the formulas, and the check controls
+three sources of error separately.
+\begin{itemize}
+  \item \emph{Discretisation.} Three graded meshes per case (\code{refine}${}=\tfrac12,\tfrac14,\tfrac18$). The
+    observed orders are 1.92 to 2.07, and the two finest are Richardson-extrapolated with order 2. The extrapolation
+    step, taken as the discretisation uncertainty, is at most $10^{-4}$.
+  \item \emph{Truncation.} Grounded and zero-flux boxes of $640h$, averaged (\cref{sec:fs-open}); half their
+    difference is at most $8\times10^{-6}$.
+  \item \emph{Model.} The strip has zero thickness and the substrate is lossless for $Z_0$, as in the formulas;
+    $\epsr = 4.4$.
+\end{itemize}
+
+\begin{table}[t]
+  \centering
+  \caption{Check 2, microstrip with $\epsr = 4.4$, $t = 0$: relative deviation of the extrapolated finite element
+    values from the Hammerstad--Jensen formulas; in parentheses the target (the formulas' stated accuracy). All nine
+    sub-checks pass.}
+  \label{tab:fs-check2}
+  \small
+  \begin{tabular}{@{}ccccc@{}}
+    \toprule
+    $w/h$ & $Z_{01}$ (air-filled) & $\epseff$ & $Z_0$ & FEM $Z_0$ [\si{\ohm}]\\
+    \midrule
+    0.5 & $2.5\times10^{-7}$ \ ($10^{-4}$) & $8.2\times10^{-4}$ \ ($2\times10^{-3}$) & $4.1\times10^{-4}$ \ ($1.1\times10^{-3}$) & 95.414\\
+    1   & $1.3\times10^{-6}$ \ ($10^{-4}$) & $4.6\times10^{-4}$ \ ($2\times10^{-3}$) & $2.3\times10^{-4}$ \ ($1.1\times10^{-3}$) & 71.015\\
+    2   & $3.0\times10^{-6}$ \ ($3\times10^{-4}$) & $2.4\times10^{-4}$ \ ($2\times10^{-3}$) & $1.3\times10^{-4}$ \ ($1.3\times10^{-3}$) & 48.680\\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\Cref{tab:fs-check2} lists the results. The air-filled impedance agrees with the formula to a few parts in a million,
+far inside its stated $10^{-4}$. The effective permittivity deviates by up to $8\times10^{-4}$, eight times the finite
+element uncertainty: this deviation measures the accuracy of the closed form, not of the solver, and it is within the
+$0.2\%$ the formula claims. \Cref{fig:fs-microstrip} extends the comparison to $0.1\le w/h\le10$ with the coarser
+meshes of \code{book/scripts/ch03\_microstrip.py} (two levels instead of three; its $Z_0$ agrees with check 2 to
+$2\times10^{-5}$ at the common points): the air-filled impedance stays within $7\times10^{-5}$ of the formula, and
+the $\epseff$ deviation, which reaches $1.8\times10^{-3}$ at $w/h = 5$, stays within the stated $2\times10^{-3}$.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{groupplot}[group style={group size=2 by 1, horizontal sep=20mm}, width=0.44\linewidth,
+        height=0.4\linewidth, xmode=log, grid=major, xlabel={$w/h$}, xmin=0.08, xmax=12,
+        fixed log x, xtick={0.1,0.3,1,3,10}, legend style={font=\scriptsize}, legend cell align=left]
+      \nextgroupplot[ylabel={$\epseff$}, ymin=2.8, ymax=4.0, legend pos=north west, title={\footnotesize (a) $\epseff$}]
+        \addplot[sblue, thick] table[x=u, y=epseff] {../figures/data/ch03_microstrip_hj.dat};
+        \addlegendentry{Hammerstad--Jensen}
+        \addplot[only marks, mark=*, sblue, mark size=1.6pt] table[x=u, y=epseff] {../figures/data/ch03_microstrip_fem.dat};
+        \addlegendentry{FEM}
+      \nextgroupplot[ylabel={$\abs{\text{FEM}/\text{H--J} - 1}$}, ymode=log, ymin=3e-6, ymax=0.3,
+          legend pos=north west, legend columns=2, title={\footnotesize (b) relative deviation}]
+        \addplot[sgray, mark=o] table[x=u, y expr=abs(\thisrow{dZ01})] {../figures/data/ch03_microstrip_fem.dat};
+        \addlegendentry{$Z_{01}$}
+        \addplot[sred, mark=triangle*] table[x=u, y expr=abs(\thisrow{deps})] {../figures/data/ch03_microstrip_fem.dat};
+        \addlegendentry{$\epseff$}
+        \addplot[sred, dashed, thin] coordinates {(0.08,2e-3) (12,2e-3)};
+        \addplot[sgray, dashed, thin] coordinates {(0.08,1e-4) (1,1e-4) (1,3e-4) (12,3e-4)};
+    \end{groupplot}
+  \end{tikzpicture}
+  \caption{Microstrip on $\epsr = 4.4$ (zero thickness): finite elements (marks, Richardson-extrapolated from two
+    graded meshes) against the Hammerstad--Jensen formulas. (a) Effective permittivity. (b) Relative deviation of the
+    finite element values from the formulas; dashed: the formulas' stated accuracy ($10^{-4}$ for $Z_{01}$ up to
+    $w/h = 1$, $3\times10^{-4}$ above; $2\times10^{-3}$ for $\epseff$). Every point is inside its band. Data:
+    \code{book/scripts/ch03\_microstrip.py}.}
+  \label{fig:fs-microstrip}
+\end{figure}
+
+Three judgement calls are worth stating. (i) The finest mesh alone, without extrapolation, gives a deviation of
+$1.1\times10^{-4}$ for the air-filled impedance at $w/h = 0.5$, at the edge of its $10^{-4}$ target; the pass relies on
+the extrapolation, whose order is observed, not assumed. (ii) The stated accuracies are those quoted in the technical
+documentation of the open-source circuit simulator Qucs; the original paper was not consulted. (iii) The coupled pair
+of \cref{ex:qs-coupled} has no closed-form reference here; check 2 tests only its structure (sub-checks
+02.10--02.12: $\abs{C_{12}-C_{21}}/\abs{C_{12}}<10^{-10}$, $C_{12}<0$, diagonal dominance), so its values are not
+independently verified. Thick strips are not yet checked against a reference.
+
+\begin{insummary}
+Check 1 confirms on exact coaxes that the FEM error of $C$ and $G$ is second order with the predicted sign, that the
+polygon error follows its formula, that energy and reaction charge coincide, and that the surface flux is only first
+order; the layered lossy coax tests $G$ with mixed loss tangents and $L$ independent of the dielectrics. Check 2 shows
+the microstrip values more accurate than the Hammerstad--Jensen formulas themselves.
+\end{insummary}
+
+%======================================================================================================================
+\section{A map of the code}
+\label{sec:fs-code}
+
+\Cref{tab:fs-code} maps the steps of this chapter to the code. All public functions take and return SI units. No code
+is reused from earlier projects in these three modules; the bracketing idea of \cref{sec:fs-open} comes from the
+author's earlier finite-volume electrostatics code.
+
+\begin{table}[!htb]
+  \centering
+  \caption{Where each step lives in the code (package \code{sifem}).}
+  \label{tab:fs-code}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.36\linewidth}X@{}}
+    \toprule
+    Function & Role\\
+    \midrule
+    \code{mesh2d.coax(a, b, h)} & uniform mesh of the coax; conductors \code{inner}, \code{outer}\\
+    \code{mesh2d.microstrip}, \code{coupled\_microstrip}, \code{strips\_on\_substrate} & strips on a grounded
+      substrate in a box; graded size field \eqref{eq:fs-sizefield}; boundary curves \code{ground}, \code{walls}\\
+    \code{mesh2d.Mesh2D} & nodes, counter-clockwise triangles, region tags, named boundary edges\\
+    \code{fem2d.gradients}, \code{fem2d.stiffness} & areas and hat gradients \eqref{eq:fs-gradlambda};
+      vectorised assembly of \eqref{eq:fs-Kelem} with $\varepsilon$ per triangle (complex allowed)\\
+    \code{fem2d.solve\_dirichlet} & Dirichlet elimination and sparse LU \eqref{eq:fs-discrete}, several right-hand
+      sides\\
+    \code{rlgc\_static.solve\_potentials} & unit potentials $\vec\Phi_1,\dots,\vec\Phi_N$; walls not listed as ground
+      are zero-flux\\
+    \code{rlgc\_static.capacitance} & $C^E$ \eqref{eq:fs-CE}, $C^Q$ \eqref{eq:fs-CQ} and, optionally, $C^F$
+      (\code{flux\_charge})\\
+    \code{rlgc\_static.rlgc\_static} & $\Mat C$ and $\Mat G$ from the complex solve, $\Mat C_0$ and
+      $\Mat L = \mu_0\varepsilon_0\Mat C_0^{-1}$; returns a \code{StaticRLGC}\\
+    \code{StaticRLGC.Z0}, \code{.eps\_eff}, \code{.Z\_even\_odd} & $Z_0$, $\epseff$, even and odd impedances
+      (\cref{ch:static})\\
+    \code{checks/check\_01\_coax.py}, \code{check\_02\_microstrip.py} & checks 1 and 2 (\cref{sec:fs-verification})\\
+    \code{book/scripts/ch03\_*.py}, \code{ch04\_*.py} & data of the plots of Chapters 3 and 4\\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+A complete extraction takes a few lines. The call below meshes the microstrip of \cref{ex:qs-hj} in a box of $640h$
+with grounded walls, and returns $C$ and $G$ at \SI{1}{GHz}, $L$, $Z_0$ and $\epseff$:
+\begin{center}
+\begin{minipage}{0.92\linewidth}
+\small
+\begin{verbatim}
+mesh = mesh2d.microstrip(0.5e-3, 0.5e-3, box=(0.32, 0.32), refine=0.25)
+line = rlgc_static.rlgc_static(mesh, {"air": 1.0, "substrate": 4.4},
+                               ["strip1"], ["ground", "walls"], freq=1e9,
+                               tan_d={"substrate": 0.02})
+print(line.C, line.G, line.L, line.Z0, line.eps_eff)
+\end{verbatim}
+\end{minipage}
+\end{center}
+Listing \code{"walls"} among the grounds gives $C_D$; leaving it out makes the walls zero-flux and gives $C_N$.
+
+\begin{insummary}
+\code{mesh2d} builds conforming, graded meshes with Gmsh; \code{fem2d} assembles and solves the P1 system;
+\code{rlgc\_static} turns unit potentials into $\Mat C$, $\Mat G$, $\Mat L$, $Z_0$ and $\epseff$, using the energy
+charge. Checks 1 and 2 are the scripts that keep it honest.
+\end{insummary}
+
+%======================================================================================================================
+\addcontentsline{toc}{section}{Key points}
+\markright{Key points}
+
+\begin{keypoints}
+  \item The weak form $a(\phi,v) = 0$ comes from one integration by parts; zero-flux walls and dielectric interfaces
+    are natural conditions and need no code.
+  \item The capacitance is the energy $\int\varepsilon\grad\phi_i\cdot\grad\phi_j$; any trial potential overestimates
+    $C_{ii}$ by the energy of its error (Dirichlet's principle).
+  \item P1 hat gradients are constant on each triangle, so the element matrix is exact; in 2D it depends only on the
+    triangle's shape.
+  \item Energy and reaction charge coincide and converge as $h^2$ (an upper bound for real $\varepsilon$); the surface
+    flux of the P1 field converges only as $h$.
+  \item Circles become inscribed polygons, a second $\Order(h^2)$ error; in the coax it nearly cancels the FEM error,
+    so check 1 measures the two parts separately.
+  \item Grounded and zero-flux box walls bracket the open-domain capacitance; with a ground plane the gap closes as
+    $(h/R)^2$.
+  \item Strip edges carry an $r^{1/2}$ singularity whatever the substrate; geometric grading restores the $N^{-1}$
+    convergence of a smooth problem.
+  \item Verified: exact coaxes (homogeneous and layered lossy) to second order, the microstrip against Hammerstad--Jensen
+    within the formulas' own accuracy.
+\end{keypoints}
+
+\section*{Further reading}
+\addcontentsline{toc}{section}{Further reading}
+\markright{Further reading}
+
+\textcite{Jin2014} treats the finite element method for electrostatic and quasi-static problems in electromagnetics,
+including capacitance extraction, from the engineer's side, with the element matrices worked out. For the
+mathematics (weak forms, Lax--Milgram, Céa's lemma, interpolation estimates) we follow \textcite{BrennerScott2008};
+\textcite{StrangFix1973} remains the classic discussion of curved boundaries and other departures from the ideal
+Galerkin setting. Graded meshes for corner singularities are analysed by \textcite{BabuskaKelloggPitkaranta1979},
+and the edge exponents of electromagnetic fields by \textcite{Meixner1972}. The mesh generator is described by
+\textcite{GeuzaineRemacle2009}. The verification references are the closed forms of \textcite{HammerstadJensen1980};
+\textcite{Paul2008} discusses numerical extraction of multiconductor parameters in the signal-integrity context.
+
+\section*{Exercises}
+\addcontentsline{toc}{section}{Exercises}
+\markright{Exercises}
+
+\begin{exercise}[Element matrix of an equilateral triangle]
+  Compute the hat gradients and the element matrix $\Mat K^T$ of an equilateral triangle of side $h$ from
+  \cref{eq:fs-gradlambda,eq:fs-Kelem}. Check that each row sums to zero and that the off-diagonal entries equal
+  $-\tfrac12\varepsilon_T\cot\ang{60}$.
+  \answer{$\Mat K^T = \frac{\varepsilon_T}{2\sqrt3}\bigl(\begin{smallmatrix}2&-1&-1\\-1&2&-1\\-1&-1&2\end{smallmatrix}\bigr)$.}
+\end{exercise}
+
+\begin{exercise}[A two-layer capacitor with finite elements]
+  Return to the square of \cref{fig:fs-assembly}, but stack two such squares vertically (nodes at heights $0$, $h$,
+  $2h$), with permittivity $\varepsilon_1$ in the lower square and $\varepsilon_2$ in the upper one, the bottom plate
+  at \SI{0}{V} and the top plate at \SI{1}{V}. Assemble the equations of the two free nodes at height $h$, solve them,
+  and show that the energy capacitance equals the series formula $1/(1/\varepsilon_1 + 1/\varepsilon_2)$ exactly. Why
+  is P1 exact here?
+  \hint{By symmetry both free nodes have the same value; the exact potential is piecewise linear in $y$.}
+\end{exercise}
+
+\begin{exercise}[A lower bound on $Z_0$]\label{ex:fs-lowerZ}
+  Show that on a mesh that fits the domain exactly, the finite element values of $Z_0 = 1/(c_0\sqrt{CC_0})$ and of
+  $Z_{01}$ are lower bounds of the exact values, with error $\Order(h^2)$. Check this against the three successive
+  values of $Z_0$ for $w/h = 0.5$ in check 2 (\SI{95.262}{}, \SI{95.375}{}, \SI{95.404}{\ohm} on the grounded box), and
+  estimate the observed order.
+  \answer{Apply \cref{eq:fs-upper} to $C$ and to $C_0$; observed order $1.97$.}
+\end{exercise}
+
+\begin{exercise}[The polygon error]
+  Derive the expansion $m(n) = 1 - \pi^2/(3n^2) + \Order(n^{-4})$ of \cref{eq:fs-mean}. Evaluate
+  \cref{eq:fs-polyerror} for the coax of check 1 at $h = \SI{9.77}{\micro m}$ and compare with
+  \cref{fig:fs-coax-conv}. How should the mesh sizes $h_a$, $h_b$ on the two circles be chosen to cancel the polygon
+  error?
+  \answer{$-2.33\times10^{-5}$; $h_a/a = h_b/b$ (equal angular resolution).}
+\end{exercise}
+
+\begin{exercise}[Edge exponents]\label{ex:fs-wedge}
+  Find the exponent $s$ of the leading term $V - c\,r^s\sin(s\theta)$ near a conducting wedge whose exterior (the
+  dielectric side) spans the angle $\alpha$, in a homogeneous medium. Evaluate it for the zero-thickness strip and for
+  the right-angled corner of a thick strip, and give the uniform-mesh convergence order of the capacitance in each
+  case.
+  \answer{$s = \pi/\alpha$; $\alpha = 2\pi$ gives $\tfrac12$ (order $h$), $\alpha = 3\pi/2$ gives $\tfrac23$ (order
+    $h^{4/3}$).}
+\end{exercise}
+
+\begin{exercise}[Bracketing with a small box]
+  With the code, compute $Z_{01}$ of the microstrip with $w = h$ in boxes of width $R = 10h$, $20h$, $40h$ with grounded
+  and with zero-flux walls. Check that the two values bracket \SI{126.42}{\ohm} and that their difference falls as
+  $R^{-2}$. Which of the two walls gives a lower bound on $Z_{01}$?
+  \answer{Zero-flux walls give $C_N\le C_\infty$, hence an upper bound on $Z_{01}$; grounded walls a lower bound.}
+\end{exercise}

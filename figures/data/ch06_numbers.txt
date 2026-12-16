@@ -1,0 +1,23 @@
+WR42 a = 10.668 mm, b = 4.318 mm, f = 20 GHz
+  k0 = 419.1690 rad/m, lambda0 = 14.9896 mm
+  TE10: kc = 294.4875 rad/m, fc = 14.0510 GHz
+  TE20: kc = 588.9750 rad/m, fc = 28.1020 GHz
+  TE01: kc = 727.5574 rad/m, fc = 34.7143 GHz
+  TE11: kc = 784.8965 rad/m, fc = 37.4501 GHz
+  TE30: kc = 883.4625 rad/m, fc = 42.1530 GHz
+  TE10: beta = 298.2948 rad/m, lambda_g = 21.0637 mm, Z_TE = 529.3880 Ohm, v_p/c = 1.4052, v_g/c = 0.7116, beta/k0 = 0.7116
+  TE10 at P = 1 W: E0 = 6780.071 V/m, V = E0 b = 29.2763 V, I = 0.086981 A, H_x max = 12.8074 A/m
+  Z_pv = 428.5522, Z_pi = 264.3525, Z_vi = 336.5841 Ohm; Z_pv/Z_pi = 16/pi^2 = 1.6211; V/I = 336.5841
+  voltage on the line x = a/4: 20.7015 V (ratio 0.7071)
+  TE20 evanescent at 20 GHz: alpha = 413.750 Np/m, 1/alpha = 2.4169 mm, factor 100 after 11.130 mm, 3593.8 dB/m
+  TE01 evanescent at 20 GHz: alpha = 594.674 Np/m, 1/alpha = 1.6816 mm, factor 100 after 7.744 mm, 5165.3 dB/m
+  half-height (PEC): Z_pv half = 214.2761, Z_pi half = 132.1763; half-width (PMC): 857.1044, 528.7051
+  PMC-top half-height guide (height b/2, PEC bottom, PMC top) lowest cut-off c/(2b) = 34.714 GHz
+coax a = 0.5 mm, b = 1.75 mm, eps_r = 2.1: Z0 = 51.833431 Ohm (60/sqrt(eps) ln(b/a) = 51.869315, rel diff 6.923e-04)
+  eta0/(2 pi) = 59.9585 Ohm; at 10 GHz beta = k0 sqrt(eps_r) = 303.7168 rad/m
+  at P = 1 W: V = sqrt(2 Z0) = 10.1817 V, I = 0.19643 A, E(a) = 16254.8 V/m
+  TE11 cut-off approx c/(pi (a+b) sqrt(eps)) = 29.27 GHz
+lossy TE10, eps = 2.2(1 - 0.01 j), 20 GHz: beta = 547.572287-3.529633j rad/m, alpha = 3.52963 Np/m = 30.658 dB/m; lossless beta with eps 2.2 = 547.5609
+lossy coax eps = 2.1(1 - 0.02 j): Z0 = 51.825658+0.518205j Ohm, arg = 0.0099987 rad (0.5 atan 0.02 = 0.0099987), beta = 303.73198-3.03702j
+slab WR42 (eps 4, d = b/3 = 1.4393 mm), 20 GHz: LSM roots [432.9257623251028]; LSM10 beta = 432.925762 rad/m, beta/k0 = 1.03282; k1^2 = 428663.01, k2^2 = -98444.95 (air layer evanescent); k1 = 654.724, kappa2 = 313.759; k1 d = 0.9424
+  bounds: empty guide beta = 298.295, guide filled with eps 4: 784.913
